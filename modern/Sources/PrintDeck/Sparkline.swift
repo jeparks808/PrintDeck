@@ -40,7 +40,7 @@ struct Sparkline: View {
             }
             if showsAxes {
                 HStack {
-                    Text("\(Int(window / 60)) min ago")
+                    Text(spanText(window) + " ago")
                     Spacer()
                     Text("now")
                 }
@@ -195,6 +195,9 @@ struct Sparkline: View {
         return 0
     }
 }
+
+/// "60 s", "2 min": how far back a graph reaches.
+func spanText(_ t: TimeInterval) -> String { t < 120 ? "\(Int(t)) s" : "\(Int(t / 60)) min" }
 
 /// The scale as drawn: it eases toward new bounds instead of jumping.
 final class EasedScale {

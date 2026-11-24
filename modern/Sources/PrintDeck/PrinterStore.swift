@@ -39,7 +39,7 @@ final class PrinterStore {
     private(set) var actionRunning = false
 
     /// How long the graphs reach back.
-    let historySpan: TimeInterval = 10 * 60
+    let historySpan: TimeInterval = 60
     private var pollTask: Task<Void, Never>?
     private var metadataRequested: Set<String> = []
 
@@ -122,7 +122,7 @@ final class PrinterStore {
         let now = Date()
         if let last = history.last, now.timeIntervalSince(last.time) < 1 { return }
         history.append(TempSample(time: now, nozzle: s.nozzle?.temperature, bed: s.bed?.temperature, chamber: s.chamber))
-        let cutoff = now.addingTimeInterval(-historySpan)
+        let cutoff = now.addingTimeInterval(-historySpan - 5)   // a little extra so the line reaches the left edge
         if let first = history.firstIndex(where: { $0.time >= cutoff }), first > 0 { history.removeFirst(first) }
     }
 

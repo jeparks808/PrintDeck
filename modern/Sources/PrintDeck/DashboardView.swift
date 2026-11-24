@@ -246,7 +246,7 @@ struct TemperatureCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Text("Last \(Int(store.historySpan / 60)) minutes, newest on the right. Tap the nozzle or bed to set a temperature.")
+            Text("Last \(spanText(store.historySpan)), newest on the right. Tap the nozzle or bed to set a temperature.")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
         .sheet(item: $editing) { kind in TargetSheet(kind: kind).presentationDetents([.medium]) }
