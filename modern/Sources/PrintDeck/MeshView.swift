@@ -78,11 +78,7 @@ struct MeshView: View {
 
                     Group {
                         if mode == 0 {
-                            MeshSurface(mesh: m)
-                                .overlay(alignment: .bottomLeading) {
-                                    Text("Height ×\(Int(MeshSurface.exaggeration(m).rounded())). Drag to turn, pinch to zoom.")
-                                        .font(.caption2).foregroundStyle(.secondary).padding(8)
-                                }
+                            MeshOrbitView(mesh: m)
                         } else {
                             MeshMap(mesh: m, grid: m.probed, showValues: true)
                                 .padding(18)
@@ -96,6 +92,10 @@ struct MeshView: View {
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
 
+                    if mode == 0 {
+                        Text("Height ×\(Int(MeshSurface.exaggeration(m).rounded())). Drag sideways to turn, up and down to tilt, pinch to zoom, double-tap for the front view.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     MeshLegend(mesh: m)
 
                     Card(title: "Flatness") {
@@ -218,11 +218,69 @@ struct MeshMap: View {
     }
 }
 
+/// Where the 3D view's camera is: turned round the bed, tilted above it, and how far away.
+struct MeshOrbit: Equatable {
+    /// Radians round the vertical axis; 0 is in front of the printer.
+    var azimuth: Double = 0
+    /// Radians above the plate: kept between a low side view and straight down.
+    var elevation: Double = 0.62
+    var distance: Double = 470
+    static let elevationRange = 0.12...1.55
+    static let distanceRange = 180.0...900.0
+}
+
+/// The 3D view with PrintDeck's own gestures: one-finger drag turns (sideways) and tilts (up and down), pinch zooms,
+/// double-tap goes back to the front view. The bed can't tumble or flip.
+struct MeshOrbitView: View {
+    let mesh: BedMesh
+    @State private var orbit = MeshOrbit()
+    @State private var dragStart: MeshOrbit?
+    @State private var pinchStart: Double?
+
+    var body: some View {
+        MeshSurface(mesh: mesh, orbit: orbit)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { g in
+                        let start = dragStart ?? orbit
+                        if dragStart == nil { dragStart = orbit }
+                        var o = start
+                        o.azimuth = start.azimuth - Double(g.translation.width) * 0.01
+                        o.elevation = min(MeshOrbit.elevationRange.upperBound, max(MeshOrbit.elevationRange.lowerBound,
+                                          start.elevation + Double(g.translation.height) * 0.008))
+                        orbit = o
+                    }
+                    .onEnded { _ in dragStart = nil }
+            )
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { g in
+                        let start = pinchStart ?? orbit.distance
+                        if pinchStart == nil { pinchStart = orbit.distance }
+                        orbit.distance = min(MeshOrbit.distanceRange.upperBound, max(MeshOrbit.distanceRange.lowerBound,
+                                             start / Double(g.magnification)))
+                    }
+                    .onEnded { _ in pinchStart = nil }
+            )
+            .onTapGesture(count: 2) { orbit = MeshOrbit() }
+            .overlay(alignment: .topTrailing) {
+                if orbit != MeshOrbit() {
+                    Button("Front view", systemImage: "arrow.counterclockwise") { orbit = MeshOrbit() }
+                        .font(.caption)
+                        .buttonStyle(.bordered)
+                        .padding(8)
+                }
+            }
+    }
+}
+
 /// Rotatable 3D view (SceneKit) of the mesh on the Centauri Carbon's real plate, to scale: the plate's outline with
 /// its tabs, the 256 mm printable square, the probed area, and the surface above it with one dot per probe point.
 /// Only the height is exaggerated. Front, Back, Left and Right are labelled at the plate's edges.
 struct MeshSurface: UIViewRepresentable {
     let mesh: BedMesh
+    var orbit = MeshOrbit()
 
     /// How much the height is stretched: the largest deviation shows as about an eighth of the plate.
     static func exaggeration(_ m: BedMesh) -> Double { 0.12 * CentauriPlate.printable / MeshColors.spread(m) }
@@ -230,13 +288,12 @@ struct MeshSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> SCNView {
         let v = SCNView()
         v.backgroundColor = UIColor(white: 0.10, alpha: 1)
-        v.allowsCameraControl = true
-        v.defaultCameraController.interactionMode = .orbitTurntable
-        v.defaultCameraController.target = SCNVector3(0, 0, 0)
+        v.allowsCameraControl = false
         v.antialiasingMode = .multisampling4X
         v.layer.cornerRadius = 12
         v.clipsToBounds = true
         v.scene = scene()
+        place(v)
         return v
     }
 
@@ -245,6 +302,18 @@ struct MeshSurface: UIViewRepresentable {
             context.coordinator.shown = mesh
             v.scene = scene()
         }
+        place(v)
+    }
+
+    /// Puts the camera on its orbit round the middle of the plate.
+    private func place(_ v: SCNView) {
+        guard let cam = v.scene?.rootNode.childNode(withName: "camera", recursively: false) else { return }
+        let o = orbit
+        let ce = cos(o.elevation)
+        cam.position = SCNVector3(Float(o.distance * ce * sin(o.azimuth)), Float(o.distance * sin(o.elevation)),
+                                  Float(o.distance * ce * cos(o.azimuth)))
+        cam.look(at: SCNVector3(0, -8, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        v.pointOfView = cam
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(shown: mesh) }
@@ -343,12 +412,11 @@ struct MeshSurface: UIViewRepresentable {
 
         // Camera in front of the printer, looking down at the plate.
         let cam = SCNNode()
+        cam.name = "camera"
         cam.camera = SCNCamera()
         cam.camera?.zNear = 1
         cam.camera?.zFar = 3000
         cam.camera?.fieldOfView = 45
-        cam.position = SCNVector3(0, 250, 330)
-        cam.look(at: SCNVector3(0, -10, 0))
         root.addChildNode(cam)
 
         let light = SCNNode()
