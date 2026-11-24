@@ -1,6 +1,5 @@
 #if os(iOS)
 import SwiftUI
-import Charts
 import PrintDeckCore
 
 struct DashboardView: View {
@@ -45,6 +44,7 @@ struct DashboardView: View {
                 switch route {
                 case .files: FilesView()
                 case .bedMesh: MeshView()
+                case .temperatures: TemperaturesView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -60,6 +60,7 @@ struct DashboardView: View {
 enum Route: Hashable {
     case files
     case bedMesh
+    case temperatures
 }
 
 struct ConnectingBanner: View {
@@ -231,40 +232,24 @@ struct TemperatureCard: View {
                     TempTile(name: "Chamber", value: s?.chamber, target: nil, color: .cyan, action: nil)
                 }
             }
-            Chart {
-                ForEach(store.history) { p in
-                    if let v = p.nozzle {
-                        LineMark(x: .value("Time", p.time), y: .value("°C", v), series: .value("Heater", "Nozzle"))
-                            .foregroundStyle(.orange)
-                    }
-                    if let v = p.bed {
-                        LineMark(x: .value("Time", p.time), y: .value("°C", v), series: .value("Heater", "Bed"))
-                            .foregroundStyle(.red)
-                    }
-                    if let v = p.chamber {
-                        LineMark(x: .value("Time", p.time), y: .value("°C", v), series: .value("Heater", "Chamber"))
-                            .foregroundStyle(.cyan)
+            NavigationLink(value: Route.temperatures) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Sparkline(series: store.tempLines.map { store.series($0) }, window: store.historySpan, minSpan: 10)
+                        .frame(height: 110)
+                    HStack {
+                        TempKey(lines: store.tempLines)
+                        Spacer()
+                        Text("Separate graphs").font(.caption2).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
+                .contentShape(Rectangle())
             }
-            .chartYScale(domain: tempDomain)
-            .chartXAxis { AxisMarks(values: .stride(by: .minute, count: 2)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour().minute()) } }
-            .chartYAxis { AxisMarks(position: .leading) }
-            .frame(height: 150)
-            Text("Last \(Int(store.historySpan / 60)) minutes. Tap the nozzle or bed to set a temperature.")
+            .buttonStyle(.plain)
+            Text("Last \(Int(store.historySpan / 60)) minutes, newest on the right. Tap the nozzle or bed to set a temperature.")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
         .sheet(item: $editing) { kind in TargetSheet(kind: kind).presentationDetents([.medium]) }
-    }
-
-    /// Zoom the graph to the readings (and targets), with a little room above and below.
-    private var tempDomain: ClosedRange<Double> {
-        var values = store.history.flatMap { [$0.nozzle, $0.bed, $0.chamber].compactMap { $0 } }
-        if let t = store.snapshot?.nozzle?.target, t > 0 { values.append(t) }
-        if let t = store.snapshot?.bed?.target, t > 0 { values.append(t) }
-        guard let lo = values.min(), let hi = values.max() else { return 0...50 }
-        let pad = max(3, (hi - lo) * 0.1)
-        return floor((lo - pad) / 5) * 5 ... ceil((hi + pad) / 5) * 5
     }
 }
 
