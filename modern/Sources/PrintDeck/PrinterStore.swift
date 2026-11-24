@@ -31,6 +31,9 @@ final class PrinterStore {
     private(set) var cameraSnapshot: URL?
     /// Slicer details of files we've asked about (the running job's, and files opened in the list).
     private(set) var metadata: [String: FileMetadata] = [:]
+    /// The printer's active bed mesh; read when the mesh card or page appears, not polled.
+    private(set) var bedMesh: BedMesh?
+    private(set) var meshLoading = false
     /// The last command's failure, shown as an alert.
     var actionError: String?
     private(set) var actionRunning = false
@@ -58,6 +61,7 @@ final class PrinterStore {
         files = []
         metadata = [:]
         metadataRequested = []
+        bedMesh = nil
         start()
     }
 
@@ -129,6 +133,13 @@ final class PrinterStore {
         filesLoading = true
         defer { filesLoading = false }
         if let f = try? await client.files() { files = f }
+    }
+
+    func loadBedMesh() async {
+        guard let client, objects.hasBedMesh, !meshLoading else { return }
+        meshLoading = true
+        defer { meshLoading = false }
+        if let m = try? await client.bedMesh() { bedMesh = m }
     }
 
     func loadMetadata(_ path: String) {

@@ -21,7 +21,9 @@ struct DashboardView: View {
                     Card { CameraView(url: store.cameraStream).clipShape(RoundedRectangle(cornerRadius: 10)) }
                     JobCard()
                     TemperatureCard()
+                    if store.snapshot?.lanes.isEmpty == false { CanvasCard() }
                     ControlsCard()
+                    if store.objects.hasBedMesh { MeshCard() }
                 }
                 .padding()
             }
@@ -42,6 +44,7 @@ struct DashboardView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .files: FilesView()
+                case .bedMesh: MeshView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -56,6 +59,7 @@ struct DashboardView: View {
 
 enum Route: Hashable {
     case files
+    case bedMesh
 }
 
 struct ConnectingBanner: View {

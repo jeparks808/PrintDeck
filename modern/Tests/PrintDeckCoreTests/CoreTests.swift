@@ -110,3 +110,30 @@ func fixture(_ name: String) throws -> Any {
     #expect(m.filaments[1] == Filament(color: "#FFFF00", type: "PLA", name: "SUNLU PLA @System - Yellow"))
     #expect(m.thumbnails.last == ".thumbs/part-144x144.png")   // largest last
 }
+
+@Test func canvasLanes() throws {
+    let names = (J.dict(try fixture("objects-list"))!["objects"] as! [String])
+    let o = PrinterObjects(objectNames: names)
+    #expect(o.lanes == ["CANVAS_1", "CANVAS_2", "CANVAS_3", "CANVAS_4"])
+    #expect(o.queryObjects.contains("AFC_lane CANVAS_3"))
+    let status = J.dict(J.dict(try fixture("query-mesh-canvas"))!, "status")!
+    let s = MoonrakerClient.snapshot(status: status, objects: o)
+    #expect(s.lanes.count == 4)
+    #expect(s.lanes[1] == Lane(name: "CANVAS_2", number: 2, tool: "T1", material: "PLA", color: "#FFF242",
+                               filamentName: "", vendor: "", hasFilament: true, inToolhead: false, status: "Ready"))
+    #expect(s.currentLane == nil)
+    #expect(s.afcState == "Idle")
+}
+
+@Test func bedMeshFromPrinter() throws {
+    let status = J.dict(J.dict(try fixture("query-mesh-canvas"))!, "status")!
+    let m = try #require(MoonrakerClient.bedMesh(from: J.dict(status, "bed_mesh")!))
+    #expect(m.profile == "default")
+    #expect(m.probed.count == 9 && m.probed[0].count == 9)
+    #expect(m.mesh.count == 33)
+    #expect(m.minX == 10 && m.maxY == 246)
+    #expect(abs(m.lowest - -0.847046) < 1e-9 && abs(m.highest - 0.750801) < 1e-9)
+    #expect(m.position(row: 0, column: 8, in: m.probed) == (246, 10))
+    #expect(m.cornerOffsets().count == 4)
+    #expect(MoonrakerClient.bedMesh(from: ["probed_matrix": [[Double]]()]) == nil)
+}
