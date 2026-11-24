@@ -80,21 +80,21 @@ struct MeshView: View {
                         if mode == 0 {
                             MeshSurface(mesh: m)
                                 .overlay(alignment: .bottomLeading) {
-                                    Text("Height ×40. Drag to turn, pinch to zoom.")
+                                    Text("Height ×\(Int(MeshSurface.exaggeration(m).rounded())). Drag to turn, pinch to zoom.")
                                         .font(.caption2).foregroundStyle(.secondary).padding(8)
                                 }
                         } else {
                             MeshMap(mesh: m, grid: m.probed, showValues: true)
-                                .overlay(alignment: .bottom) {
-                                    Text("FRONT").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                                        .offset(y: 16)
-                                }
+                                .padding(18)
+                                .overlay(alignment: .bottom) { SideLabel("FRONT") }
+                                .overlay(alignment: .top) { SideLabel("BACK") }
+                                .overlay(alignment: .leading) { SideLabel("LEFT").rotationEffect(.degrees(-90)).fixedSize().frame(width: 18) }
+                                .overlay(alignment: .trailing) { SideLabel("RIGHT").rotationEffect(.degrees(90)).fixedSize().frame(width: 18) }
                         }
                     }
                     .aspectRatio(1, contentMode: .fit)
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
-                    .padding(.bottom, mode == 1 ? 14 : 0)
 
                     MeshLegend(mesh: m)
 
@@ -143,6 +143,12 @@ struct MeshView: View {
         .refreshable { await store.loadBedMesh() }
         .task { await store.loadBedMesh() }
     }
+}
+
+struct SideLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(height: 18) }
 }
 
 struct CornerTile: View {
@@ -212,15 +218,21 @@ struct MeshMap: View {
     }
 }
 
-/// Rotatable 3D surface of the interpolated mesh (SceneKit), with the height exaggerated so it's readable.
+/// Rotatable 3D view (SceneKit) of the mesh on the Centauri Carbon's real plate, to scale: the plate's outline with
+/// its tabs, the 256 mm printable square, the probed area, and the surface above it with one dot per probe point.
+/// Only the height is exaggerated. Front, Back, Left and Right are labelled at the plate's edges.
 struct MeshSurface: UIViewRepresentable {
     let mesh: BedMesh
-    var exaggeration: Double = 40
+
+    /// How much the height is stretched: the largest deviation shows as about an eighth of the plate.
+    static func exaggeration(_ m: BedMesh) -> Double { 0.12 * CentauriPlate.printable / MeshColors.spread(m) }
 
     func makeUIView(context: Context) -> SCNView {
         let v = SCNView()
         v.backgroundColor = UIColor(white: 0.10, alpha: 1)
         v.allowsCameraControl = true
+        v.defaultCameraController.interactionMode = .orbitTurntable
+        v.defaultCameraController.target = SCNVector3(0, 0, 0)
         v.antialiasingMode = .multisampling4X
         v.layer.cornerRadius = 12
         v.clipsToBounds = true
@@ -240,68 +252,154 @@ struct MeshSurface: UIViewRepresentable {
 
     private func scene() -> SCNScene {
         let scene = SCNScene()
-        let g = mesh.mesh
+        let root = scene.rootNode
+        let m = mesh
+        let k = Self.exaggeration(m)
+        let spread = MeshColors.spread(m)
+        let half = CentauriPlate.printable / 2
+        // Printer mm → scene: x right, y up, and bed Y toward the back is away from the camera (−z).
+        func pt(_ x: Double, _ y: Double, _ h: Double) -> SCNVector3 { SCNVector3(Float(x - half), Float(h), Float(half - y)) }
+        func height(_ z: Double) -> Double { (z - m.mean) * k }
+        let base = -spread * k - 6
+
+        // The plate's top face and outline.
+        let t = CentauriPlate.triangles
+        let plateVerts = stride(from: 0, to: t.count, by: 2).map { pt(Double(t[$0]), Double(t[$0 + 1]), base) }
+        root.addChildNode(SCNNode(geometry: triangles(plateVerts, color: UIColor(white: 0.22, alpha: 1))))
+        let o = CentauriPlate.outline
+        root.addChildNode(lines(stride(from: 0, to: o.count, by: 2).map { pt(Double(o[$0]), Double(o[$0 + 1]), base + 0.3) },
+                                color: UIColor(white: 0.55, alpha: 1)))
+        let p = CentauriPlate.printable
+        let square = [(0.0, 0.0), (p, 0), (p, 0), (p, p), (p, p), (0, p), (0, p), (0, 0)].map { pt($0.0, $0.1, base + 0.4) }
+        root.addChildNode(lines(square, color: UIColor(white: 0.40, alpha: 1)))
+
+        // The probed area on the plate, and posts up to the surface's corners.
+        let g = m.probed
         let rows = g.count, cols = g.first?.count ?? 0
         guard rows > 1, cols > 1 else { return scene }
-        let spread = MeshColors.spread(mesh)
-        // Scene units: printer mm, centred on the mesh; SceneKit's y is up, so bed Y maps to -z (front toward the camera).
-        let cx = (mesh.minX + mesh.maxX) / 2, cy = (mesh.minY + mesh.maxY) / 2
+        let fx = [m.minX, m.maxX, m.maxX, m.minX], fy = [m.minY, m.minY, m.maxY, m.maxY]
+        let foot = (0..<4).flatMap { i in [pt(fx[i], fy[i], base + 0.5), pt(fx[(i + 1) % 4], fy[(i + 1) % 4], base + 0.5)] }
+        root.addChildNode(lines(foot, color: UIColor(white: 0.45, alpha: 1)))
+        let corners = [(0, 0), (0, cols - 1), (rows - 1, cols - 1), (rows - 1, 0)]
+        let posts = corners.enumerated().flatMap { i, rc in
+            [pt(fx[i], fy[i], base + 0.5), pt(fx[i], fy[i], height(g[rc.0][rc.1]))]
+        }
+        root.addChildNode(lines(posts, color: UIColor(white: 0.35, alpha: 1)))
+
+        // The surface: Klipper's interpolated mesh, coloured by height.
+        let s = m.mesh
+        let sr = s.count, sc = s.first?.count ?? 0
         var verts: [SCNVector3] = [], colors: [SCNVector3] = []
-        for r in 0..<rows {
-            for c in 0..<cols {
-                let p = mesh.position(row: r, column: c, in: g)
-                let z = g[r][min(c, g[r].count - 1)]
-                verts.append(SCNVector3(Float(p.x - cx), Float((z - mesh.mean) * exaggeration), Float(cy - p.y)))
-                let col = MeshColors.color(z, mean: mesh.mean, spread: spread)
+        for r in 0..<sr {
+            for c in 0..<sc {
+                let pos = m.position(row: r, column: c, in: s)
+                let z = s[r][min(c, s[r].count - 1)]
+                verts.append(pt(pos.x, pos.y, height(z)))
+                let col = MeshColors.color(z, mean: m.mean, spread: spread)
                 colors.append(SCNVector3(Float(col.r), Float(col.g), Float(col.b)))
             }
         }
         var idx: [Int32] = []
-        for r in 0..<(rows - 1) {
-            for c in 0..<(cols - 1) {
-                let a = Int32(r * cols + c), b = a + 1, d = a + Int32(cols), e = d + 1
-                idx += [a, d, b, b, d, e]
+        for r in 0..<(sr - 1) {
+            for c in 0..<(sc - 1) {
+                let a = Int32(r * sc + c), b = a + 1, d = a + Int32(sc), e = d + 1
+                idx += [a, b, d, b, e, d]
             }
         }
-        let colorData = colors.withUnsafeBufferPointer { Data(buffer: $0) }
-        let colorSource = SCNGeometrySource(data: colorData, semantic: .color, vectorCount: colors.count,
-                                            usesFloatComponents: true, componentsPerVector: 3,
+        let colorSource = SCNGeometrySource(data: colors.withUnsafeBufferPointer { Data(buffer: $0) }, semantic: .color,
+                                            vectorCount: colors.count, usesFloatComponents: true, componentsPerVector: 3,
                                             bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0,
                                             dataStride: MemoryLayout<SCNVector3>.stride)
-        let geo = SCNGeometry(sources: [SCNGeometrySource(vertices: verts), colorSource],
-                              elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+        let surface = SCNGeometry(sources: [SCNGeometrySource(vertices: verts), colorSource],
+                                  elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
         let mat = SCNMaterial()
         mat.lightingModel = .lambert
         mat.isDoubleSided = true
         mat.diffuse.contents = UIColor.white
-        geo.materials = [mat]
-        scene.rootNode.addChildNode(SCNNode(geometry: geo))
+        surface.materials = [mat]
+        root.addChildNode(SCNNode(geometry: surface))
 
-        // The plate's outline (256 mm) at the average height, for scale.
-        let plate = SCNBox(width: 256, height: 0.5, length: 256, chamferRadius: 0)
-        plate.firstMaterial?.diffuse.contents = UIColor(white: 0.35, alpha: 0.35)
-        let plateNode = SCNNode(geometry: plate)
-        plateNode.position = SCNVector3(Float(128 - cx), Float(-spread * exaggeration - 4), Float(cy - 128))
-        scene.rootNode.addChildNode(plateNode)
+        // One dot per probe point.
+        let dot = SCNSphere(radius: 1.6)
+        dot.segmentCount = 8
+        dot.firstMaterial?.diffuse.contents = UIColor(white: 1, alpha: 0.85)
+        dot.firstMaterial?.lightingModel = .constant
+        for r in 0..<rows {
+            for c in 0..<cols {
+                let pos = m.position(row: r, column: c, in: g)
+                let n = SCNNode(geometry: dot)
+                n.position = pt(pos.x, pos.y, height(g[r][c]) + 0.6)
+                root.addChildNode(n)
+            }
+        }
 
+        // Edge labels on the plate, and the corner letters at the probed corners. They always face the camera.
+        let edge: [(String, Double, Double)] = [("FRONT", half, -26), ("BACK", half, p + 26), ("LEFT", -24, half), ("RIGHT", p + 24, half)]
+        for (text, x, y) in edge { root.addChildNode(label(text, size: 11, at: pt(x, y, base), alpha: 0.9)) }
+        for (i, name) in ["FL", "FR", "BR", "BL"].enumerated() {
+            let rc = corners[i]
+            root.addChildNode(label(name, size: 8, at: pt(fx[i], fy[i], height(g[rc.0][rc.1]) + 12), alpha: 0.8))
+        }
+
+        // Camera in front of the printer, looking down at the plate.
         let cam = SCNNode()
         cam.camera = SCNCamera()
-        cam.camera?.zFar = 2000
-        cam.position = SCNVector3(0, 230, 260)
-        cam.look(at: SCNVector3(0, 0, 0))
-        scene.rootNode.addChildNode(cam)
+        cam.camera?.zNear = 1
+        cam.camera?.zFar = 3000
+        cam.camera?.fieldOfView = 45
+        cam.position = SCNVector3(0, 250, 330)
+        cam.look(at: SCNVector3(0, -10, 0))
+        root.addChildNode(cam)
 
         let light = SCNNode()
         light.light = SCNLight()
         light.light?.type = .directional
         light.eulerAngles = SCNVector3(-Float.pi / 3, Float.pi / 6, 0)
-        scene.rootNode.addChildNode(light)
+        root.addChildNode(light)
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
         ambient.light?.intensity = 450
-        scene.rootNode.addChildNode(ambient)
+        root.addChildNode(ambient)
         return scene
+    }
+
+    private func triangles(_ v: [SCNVector3], color: UIColor) -> SCNGeometry {
+        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: v)],
+                            elements: [SCNGeometryElement(indices: (0..<Int32(v.count)).map { $0 }, primitiveType: .triangles)])
+        let mat = SCNMaterial()
+        mat.diffuse.contents = color
+        mat.lightingModel = .constant
+        mat.isDoubleSided = true
+        g.materials = [mat]
+        return g
+    }
+
+    private func lines(_ v: [SCNVector3], color: UIColor) -> SCNNode {
+        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: v)],
+                            elements: [SCNGeometryElement(indices: (0..<Int32(v.count)).map { $0 }, primitiveType: .line)])
+        let mat = SCNMaterial()
+        mat.diffuse.contents = color
+        mat.lightingModel = .constant
+        g.materials = [mat]
+        return SCNNode(geometry: g)
+    }
+
+    private func label(_ text: String, size: CGFloat, at p: SCNVector3, alpha: CGFloat) -> SCNNode {
+        let t = SCNText(string: text, extrusionDepth: 0)
+        t.font = UIFont.systemFont(ofSize: size, weight: .bold)
+        t.flatness = 0.2
+        t.firstMaterial?.diffuse.contents = UIColor(white: 1, alpha: alpha)
+        t.firstMaterial?.lightingModel = .constant
+        t.firstMaterial?.isDoubleSided = true
+        let n = SCNNode(geometry: t)
+        let (lo, hi) = t.boundingBox
+        n.pivot = SCNMatrix4MakeTranslation((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, 0)
+        let holder = SCNNode()
+        holder.position = p
+        holder.constraints = [SCNBillboardConstraint()]
+        holder.addChildNode(n)
+        return holder
     }
 }
 #endif
