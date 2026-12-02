@@ -18,12 +18,24 @@ let package = Package(
         // The Design page's geometry: shapes, library parts and CSG, in C, shared with the iPad app
         // (copied from legacy/Sources/Design; keep them in step).
         .target(name: "PDGeometry", cSettings: [.unsafeFlags(["-O2"])]),
+        // The slicing engine: Ultimaker CuraEngine 15.04.6 (AGPL-3.0) with PrintDeck's patch, built into the app as a
+        // library (iOS apps can't run helper programs); include/PDCura.h is its entry point.
+        .target(
+            name: "CuraEngine",
+            exclude: ["LICENSE", "README.md", "libs/DO_NOT_CHANGE_THESE", "libs/clipper/License.txt", "libs/clipper/README"],
+            cxxSettings: [
+                .headerSearchPath("libs"),
+                .define("VERSION", to: "\"15.04.6-printdeck\""),
+                .unsafeFlags(["-O2", "-w"]),
+            ]
+        ),
         // Printer communication and models: no UI, builds and tests on Linux.
         // Always optimised: the G-code parser is ~8x faster, which matters for 100 MB+ files even in debug builds.
-        .target(name: "PrintDeckCore", dependencies: ["PDGeometry"], swiftSettings: [.unsafeFlags(["-O"])]),
+        .target(name: "PrintDeckCore", dependencies: ["PDGeometry", "CuraEngine"], swiftSettings: [.unsafeFlags(["-O"])]),
         // The SwiftUI app (iOS). Its files are wrapped in `#if canImport(SwiftUI)` so the package still builds on Linux.
         // HandyModels: calibration and test prints for the Design page's Models… (from legacy/Resources).
-        .target(name: "PrintDeck", dependencies: ["PrintDeckCore"], resources: [.copy("HandyModels")]),
+        // StockProfiles.plist: ElegooSlicer's Centauri Carbon printer / process / filament profiles for Slice.
+        .target(name: "PrintDeck", dependencies: ["PrintDeckCore"], resources: [.copy("HandyModels"), .copy("StockProfiles.plist")]),
         .executableTarget(name: "pdcli", dependencies: ["PrintDeckCore"]),
         .testTarget(
             name: "PrintDeckCoreTests",

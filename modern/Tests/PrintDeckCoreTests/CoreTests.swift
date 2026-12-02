@@ -275,3 +275,28 @@ func fixture(_ name: String) throws -> Any {
     #expect(tris.count == g.mesh.tris.count)
     try? FileManager.default.removeItem(at: url)
 }
+
+@Test func slicesCalibrationCube() throws {
+    let ud = UserDefaults(suiteName: "PrintDeckSliceTest")!
+    ud.removePersistentDomain(forName: "PrintDeckSliceTest")
+    SliceSettings.defaultsStore = ud
+    SliceProfiles.stockURL = Bundle.module.url(forResource: "StockProfiles", withExtension: "plist", subdirectory: "Fixtures")
+    SliceProfiles.resetToDefaults()
+    #expect(SliceProfiles.summary == "0.24mm Optimal · Elegoo PLA")
+    #expect(SliceSettings.number("layerHeight") == 0.24)
+    SliceSettings.set(.text("PETG"), for: "material")
+    #expect(SliceSettings.number("nozzleTemp") == 240 && SliceProfiles.isEdited("filament"))
+    #expect(FilamentSlots.flushVolume(from: "#000000", to: "#F4EE2A") == 386)
+
+    let model = try #require(SliceModel.builtin("Calibration cube"))
+    #expect(model.fits && abs(model.size.z - 20) < 0.001)
+    let r = try Slicer.slice(model, settings: SliceSettings.current, printer: SlicePrinter(cosmos: true), cancel: SliceCancel()) { _ in }
+    #expect(r.layers > 70 && r.seconds > 60 && r.filamentMM > 100)
+    #expect(r.name.hasPrefix("ECC_0.6_Calibration cube_PETG_0.24_"))
+    let text = try String(contentsOf: r.file, encoding: .utf8)
+    #expect(text.contains("; total layer number: \(r.layers)") && text.contains("SET_GCODE_VARIABLE"))
+    let tp = Toolpath.parse(try Data(contentsOf: r.file))
+    #expect(tp.layerZ.count >= r.layers - 1)
+    #expect(Slicer.thumbnail(model, size: 32, hex: "#FF0000")?.count == 32 * 32 * 4)
+    ud.removePersistentDomain(forName: "PrintDeckSliceTest")
+}
