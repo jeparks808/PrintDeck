@@ -201,19 +201,23 @@ struct PictureInPicture<Main: View, Small: View>: View {
             main.frame(maxWidth: .infinity, maxHeight: .infinity)
             small
                 .frame(width: w)
+                .allowsHitTesting(false)   // the small window is one big swap button: nothing inside takes the touch
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.35), lineWidth: 1))
                 .shadow(radius: 8)
                 .overlay(alignment: .topLeading) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption2.weight(.bold)).padding(5)
-                        .background(.black.opacity(0.55), in: Circle()).foregroundStyle(.white).padding(5)
+                        .font(.footnote.weight(.bold)).padding(7)
+                        .background(.black.opacity(0.6), in: Circle()).foregroundStyle(.white).padding(6)
                         .allowsHitTesting(false)
                 }
                 .contentShape(Rectangle())
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Swap")
                 .offset(drag)
-                .onTapGesture(perform: swap)
-                .gesture(DragGesture(minimumDistance: 8)
+                // High priority, so the big view's own gestures underneath (zoom, look around, pause) never take it.
+                .highPriorityGesture(TapGesture().onEnded(swap))
+                .highPriorityGesture(DragGesture(minimumDistance: 8)
                     .onChanged { drag = $0.translation }
                     .onEnded { g in
                         // Land in the corner nearest to where it was let go.

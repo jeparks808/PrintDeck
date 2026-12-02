@@ -135,11 +135,18 @@ struct CameraView: View {
         }
         // The box takes the stream's own shape once the first frame arrives (4:3 until then).
         .aspectRatio(player.image.map { $0.size.width / max(1, $0.size.height) } ?? 4 / 3, contentMode: .fit)
-        .contentShape(Rectangle())
-        .onTapGesture { if tapToPause { paused.toggle() } }
+        // Only the pausable camera takes taps: anywhere else a tap must reach the link or button around it.
+        .modifier(TapToPause(enabled: tapToPause, paused: $paused))
         .onAppear { player.play(streaming) }
         .onChange(of: streaming) { _, new in if new == nil { player.stop() } else { player.play(new) } }
         .onDisappear { player.stop() }
+    }
+}
+private struct TapToPause: ViewModifier {
+    let enabled: Bool
+    @Binding var paused: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.contentShape(Rectangle()).onTapGesture { paused.toggle() } } else { content }
     }
 }
 #endif

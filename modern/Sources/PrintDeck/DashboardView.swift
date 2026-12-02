@@ -27,15 +27,18 @@ struct DashboardView: View {
                 LazyVGrid(columns: columns, spacing: 14) {
                     Card {
                         NavigationLink(value: Route.camera) {
+                            // The whole picture is the button: tap anywhere on it to open the Camera page.
                             CameraView(url: store.cameraStream).clipShape(RoundedRectangle(cornerRadius: 10))
+                                .allowsHitTesting(false)
                                 .overlay(alignment: .topTrailing) {
                                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.caption.weight(.semibold))
-                                        .padding(6)
-                                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                        .font(.body.weight(.semibold))
+                                        .frame(width: 40, height: 40)
+                                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
                                         .foregroundStyle(.white)
-                                        .padding(6)
+                                        .padding(8)
                                 }
+                                .contentShape(RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
                     }
@@ -252,9 +255,10 @@ struct StatePill: View {
         return switch state {
         case .printing: ("Printing", .blue)
         case .paused: ("Paused", .yellow)
-        case .complete: ("Finished", .green)
+        // Klipper keeps saying "cancelled" / "complete" until the next print; the printer is free, so say so
+        // (the job card still tells how the last print ended).
+        case .complete, .cancelled: ("Ready", .green)
         case .error, .notReady: (state.label, .red)
-        case .cancelled: ("Cancelled", .orange)
         default: (state.label, .green)
         }
     }
