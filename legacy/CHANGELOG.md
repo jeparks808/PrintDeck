@@ -7,6 +7,9 @@ Entries before the move to `legacy/` use the old paths from the repository root 
 is now `legacy/tools/make-profiles.py`).
 
 ## Unreleased
+- **Starting a print from PrintDeck is confirmed on the real printer.** Files sliced on the iPad and started with
+  **Print plate** printed on 22 and 23 Nov 2026, with the full five-field start command. The README now lists
+  print start as tested on the real printer; pause/resume/stop are still simulator-tested only.
 - **Printer touchscreen on the Camera page (COSMOS).** **Touchscreen** shows the printer's own screen, live, beside
   the camera, and taps and drags on it reach the printer. It needs PrintDeck's small mirror service on the printer:
   `tools/screen-mirror/install.sh <printer-ip>`.

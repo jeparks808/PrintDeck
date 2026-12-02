@@ -220,8 +220,9 @@ Measured on the iPad 1 (A4, camera paused while slicing):
 | 40 mm sphere | 0.30mm Standard, 15 % gyroid | 12.5 s | 133 layers, 25 min, 13.4 g |
 
 The upload was checked against the printer, which read 166 layers, 1766 s and 12.91 g from the file. Designs
-sliced on the iPad have printed on the real printer (a bolt, nut and cap: 65 layers in 10 min on 22 Nov 2026,
-and a 133-layer version on 23 Nov). Not yet checked on a real print: that the levelling and time-lapse options
+sliced on the iPad have printed on the real printer, started from PrintDeck with **Print plate** (a bolt, nut
+and cap: 66 layers in 10 min on 22 Nov 2026, and a 133-layer version on 23 Nov), so printing from PrintDeck is
+confirmed. Not yet checked on a real print: that the levelling and time-lapse options
 take effect, and starting from a CANVAS slot other than 1.
 
 
@@ -460,9 +461,11 @@ slots. Unknown command numbers are not probed: one SDCP command is known to have
 13 printing · 5 pausing · 6 paused · 7 stopping · 8/14 stopped · 9 complete · 10 file check · 12 power-loss recovery.
 
 Tested on the real printer: discovery, status, camera, files, history/thumbnail, the light command (on/off
-read back correctly), the Move / Home page's camera and tiles, and the 3D view of the last job.
-Pause/resume/stop/start, temperatures, fans, speed, moves/homing/preheat and the live layer progress in the
-3D view were exercised against the simulator only, since they would interrupt, move or start the real printer. They use the same payloads as Elegoo's web UI.
+read back correctly), the Move / Home page's camera and tiles, the 3D view of the last job, and **starting a
+print** (command 128 with all five fields: confirmed on 22 and 23 Nov 2026, when files sliced on the iPad and
+started from PrintDeck printed; see [Slice](#slice)).
+Pause/resume/stop, temperatures, fans, speed, moves/homing/preheat and the live layer progress in the
+3D view were exercised against the simulator only, since they would interrupt or move the real printer. They use the same payloads as Elegoo's web UI.
 
 ## Code layout
 ```
