@@ -6,8 +6,13 @@ and drives the CANVAS as AFC lanes. This page has three parts:
 - what the virtual COSMOS printer showed about PrintDeck;
 - what PrintDeck needs before it can run on COSMOS.
 
-Status (2026-11-22): PrintDeck now supports COSMOS (part 3). It has been tested on the iPad against the virtual
-printer (`sim/cosmos_sim.py`), and SDCP still works with the real OpenCentauri printer. Nothing has been flashed.
+Status (2026-12-01): the test printer now runs a modified COSMOS build, and PrintDeck is being checked against it
+on the real printer. Until that's done, treat COSMOS support as tested against the virtual printer
+(`sim/cosmos_sim.py`) only. If it can't be made to work, the printer goes back to OpenCentauri (see the rollback
+below), where printing from PrintDeck, pause/resume/stop and the print options are confirmed on the real printer.
+
+Earlier status (2026-11-22): PrintDeck supported COSMOS (part 3), tested on the iPad against the virtual printer,
+and SDCP still worked with the real OpenCentauri printer. Nothing had been flashed then.
 
 ## 1. Backup and rollback
 

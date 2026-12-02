@@ -10,6 +10,11 @@ is now `legacy/tools/make-profiles.py`).
 - **Prints sliced on the iPad home the printer on COSMOS.** The start G-code wrote `G28 ;home`, and COSMOS's homing
   macro reads the comment as the axes to home, so it homed none of them. The heaters warmed up, then the print ended
   with "Must home axis first". The start G-code now has a plain `G28`. Re-slice files made with an earlier build.
+- **Printing from PrintDeck is confirmed on the real printer (OpenCentauri firmware).** Files sliced on the iPad
+  and started with **Print plate** printed on 22 and 23 Nov 2026, with the full five-field start command.
+  Pause/resume/stop, the auto bed levelling and time-lapse options, and starting from a CANVAS slot other than 1
+  have since been checked on real prints too. The README lists them all as tested on the real printer.
+- The README notes that these checks were on OpenCentauri, and that real-printer testing on COSMOS is in progress.
 - **Printer touchscreen on the Camera page (COSMOS).** **Touchscreen** shows the printer's own screen, live, beside
   the camera, and taps and drags on it reach the printer. It needs PrintDeck's small mirror service on the printer:
   `tools/screen-mirror/install.sh <printer-ip>`.

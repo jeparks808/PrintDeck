@@ -7,8 +7,9 @@
 > **Work in progress.** PrintDeck is used every day with a real Centauri Carbon and works to an extent, but it is an
 > ongoing project. Don't treat a feature as working unless this README says it was checked on the real printer
 > (for example "checked against the printer" or "printed on the real printer"). Some parts are only tested against
-> the simulator, and some, such as the print options, are explicitly "not yet checked". Use it at your own risk,
-> and keep an eye on prints started from it.
+> the simulator, and some are explicitly "not yet checked". Real-printer checks were made on **OpenCentauri**
+> firmware (SDCP); on COSMOS the app has so far been checked against the virtual printer, and real-printer testing on
+> COSMOS is in progress. Use it at your own risk, and keep an eye on prints started from it.
 
 A live panel, on-device slicer and 3D modeller for an **Elegoo Centauri Carbon** (stock or OpenCentauri firmware, or OpenCentauri **COSMOS** — Klipper +
 Moonraker, detected automatically; see [docs/COSMOS.md](../docs/COSMOS.md)) on the iPad 1 (iOS 5.1.1).
@@ -221,9 +222,10 @@ Measured on the iPad 1 (A4, camera paused while slicing):
 | 40 mm sphere | 0.30mm Standard, 15 % gyroid | 12.5 s | 133 layers, 25 min, 13.4 g |
 
 The upload was checked against the printer, which read 166 layers, 1766 s and 12.91 g from the file. Designs
-sliced on the iPad have printed on the real printer (a bolt, nut and cap: 65 layers in 10 min on 22 Nov 2026,
-and a 133-layer version on 23 Nov). Not yet checked on a real print: that the levelling and time-lapse options
-take effect, and starting from a CANVAS slot other than 1.
+sliced on the iPad have printed on the real printer, started from PrintDeck with **Print plate** (a bolt, nut
+and cap: 66 layers in 10 min on 22 Nov 2026, and a 133-layer version on 23 Nov), so printing from PrintDeck is
+confirmed. The print options were then checked on real prints too: the auto bed levelling and time-lapse switches
+take effect, and prints start from a CANVAS slot other than 1. All of this was on OpenCentauri firmware (SDCP).
 
 
 ## Design
@@ -461,9 +463,13 @@ slots. Unknown command numbers are not probed: one SDCP command is known to have
 13 printing · 5 pausing · 6 paused · 7 stopping · 8/14 stopped · 9 complete · 10 file check · 12 power-loss recovery.
 
 Tested on the real printer: discovery, status, camera, files, history/thumbnail, the light command (on/off
-read back correctly), the Move / Home page's camera and tiles, and the 3D view of the last job.
-Pause/resume/stop/start, temperatures, fans, speed, moves/homing/preheat and the live layer progress in the
-3D view were exercised against the simulator only, since they would interrupt, move or start the real printer. They use the same payloads as Elegoo's web UI.
+read back correctly), the Move / Home page's camera and tiles, the 3D view of the last job, and **starting a
+print** (command 128 with all five fields: confirmed on 22 and 23 Nov 2026, when files sliced on the iPad and
+started from PrintDeck printed; see [Slice](#slice)), **pause/resume/stop** of a running print, and the print
+options (auto bed levelling, time-lapse, starting from a CANVAS slot other than 1). These were all on OpenCentauri
+firmware.
+Temperatures, fans, speed, moves/homing/preheat and the live layer progress in the 3D view were exercised against
+the simulator only, since they would move the real printer. They use the same payloads as Elegoo's web UI.
 
 ## Code layout
 ```
