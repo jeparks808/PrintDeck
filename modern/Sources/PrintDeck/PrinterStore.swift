@@ -38,6 +38,13 @@ final class PrinterStore {
     /// The last command's failure, shown as an alert.
     var actionError: String?
     private(set) var actionRunning = false
+    /// Moonraker's print history, newest first, and its totals; read when the history page or the job card appears.
+    private(set) var jobs: [HistoryJob] = []
+    private(set) var totals: HistoryTotals?
+    /// Print time the firmware counted before COSMOS (remembered, in case the printer stops serving it).
+    private(set) var earlierPrintTime: Double = UserDefaults.standard.double(forKey: "PDEarlierPrintTime")
+    /// An upload in progress: the file's name.
+    private(set) var uploading: String?
     /// A job that just finished, failed, was cancelled or paused; shown as a banner until dismissed.
     var jobEvent: JobEvent?
     private var lastState: JobState?
@@ -66,6 +73,8 @@ final class PrinterStore {
         metadata = [:]
         metadataRequested = []
         bedMesh = nil
+        jobs = []
+        totals = nil
         start()
     }
 
@@ -153,6 +162,7 @@ final class PrinterStore {
         }
         guard let event else { return }
         jobEvent = event
+        if event.state != .paused { Task { await loadHistory() } }
         let content = UNMutableNotificationContent()
         content.title = event.title
         content.body = event.detail
@@ -167,6 +177,65 @@ final class PrinterStore {
         filesLoading = true
         defer { filesLoading = false }
         if let f = try? await client.files() { files = f }
+    }
+
+    /// Lifetime print time: the firmware's earlier count plus Klipper's total; `nil` until either is known.
+    var lifetimePrintTime: Double? {
+        guard totals != nil || earlierPrintTime > 0 else { return nil }
+        return earlierPrintTime + (totals?.printTime ?? 0)
+    }
+
+    func loadHistory() async {
+        guard let client else { return }
+        async let list = try? client.history()
+        async let t = try? client.historyTotals()
+        async let before = try? client.earlierPrintTime()
+        if let l = await list { jobs = l }
+        if let t = await t { totals = t }
+        if let b = await before ?? nil, b > 0 {
+            earlierPrintTime = b
+            UserDefaults.standard.set(b, forKey: "PDEarlierPrintTime")
+        }
+    }
+
+    func deleteFile(_ path: String) {
+        run { try await $0.deleteFile(path) }
+        files.removeAll { $0.path == path }
+        Task { await refreshFiles() }
+    }
+
+    func renameFile(_ path: String, to newName: String) {
+        var name = newName.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        guard !name.isEmpty else { return }
+        if !name.lowercased().hasSuffix(".gcode") { name += ".gcode" }
+        let folder = (path as NSString).deletingLastPathComponent
+        let dest = folder.isEmpty ? name : folder + "/" + name
+        guard dest != path else { return }
+        run { try await $0.moveFile(path, to: dest) }
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await refreshFiles()
+        }
+    }
+
+    /// Sends a G-code file from the phone to the printer (and starts it, if asked).
+    func upload(_ url: URL, startPrint: Bool) {
+        guard let client, uploading == nil else { return }
+        let name = url.lastPathComponent
+        uploading = name
+        Task {
+            do {
+                let secured = url.startAccessingSecurityScopedResource()
+                defer { if secured { url.stopAccessingSecurityScopedResource() } }
+                let data = try Data(contentsOf: url)
+                try await client.upload(data, name: name, startPrint: startPrint)
+            } catch {
+                actionError = error.localizedDescription
+            }
+            uploading = nil
+            await refreshFiles()
+            await poll()
+        }
     }
 
     func loadBedMesh() async {

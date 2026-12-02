@@ -74,6 +74,7 @@ struct DashboardView: View {
                 case .machine: MachineView()
                 case .screen: ScreenMirrorView()
                 case .camera: FullCameraView()
+                case .history: HistoryView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -93,6 +94,7 @@ enum Route: Hashable {
     case machine
     case screen
     case camera
+    case history
 }
 
 /// "Print finished" and friends, until you dismiss it.
@@ -279,7 +281,24 @@ struct JobCard: View {
                 Text(store.connected ? "Nothing printing. Start a print from Files." : "—")
                     .foregroundStyle(.secondary)
             }
+            if store.connected {
+                Divider()
+                NavigationLink(value: Route.history) {
+                    HStack {
+                        Label("Print history", systemImage: "clock.arrow.circlepath")
+                        Spacer()
+                        if let life = store.lifetimePrintTime {
+                            Text("Lifetime \(formatLifetime(life))").foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .font(.subheadline)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
+        .task(id: store.connected) { if store.connected, store.totals == nil { await store.loadHistory() } }
         .confirmationDialog("Cancel this print?", isPresented: $confirmCancel, titleVisibility: .visible) {
             Button("Cancel print", role: .destructive) { store.cancel() }
             Button("Keep printing", role: .cancel) {}
@@ -447,7 +466,7 @@ struct ControlsCard: View {
                 Toggle("Case light", isOn: Binding(get: { on }, set: { store.setLight($0) }))
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Print speed \(Int(((s?.speedFactor ?? 1) * 100).rounded()))%").font(.subheadline)
+                SpeedRow(value: s?.speedFactor ?? 1) { store.setSpeed($0) }
                 HStack(spacing: 6) {
                     ForEach(speeds, id: \.1) { name, pct in
                         let current = Int(((s?.speedFactor ?? 1) * 100).rounded()) == pct
@@ -460,6 +479,41 @@ struct ControlsCard: View {
             }
         }
         .disabled(!store.connected)
+    }
+}
+
+/// Print speed from 20 % to 200 %, sent when you let go; holds your value until the printer reports it, like FanRow.
+struct SpeedRow: View {
+    let value: Double
+    let set: (Int) -> Void
+    @State private var dragging: Double?
+    @State private var sent: Double?
+    @State private var sentAt = Date.distantPast
+
+    private var shown: Double { dragging ?? sent ?? value }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Print speed \(Int((shown * 100).rounded()))%").font(.subheadline.monospacedDigit())
+            Slider(value: Binding(get: { min(2, max(0.2, shown)) }, set: { dragging = $0 }), in: 0.2...2, step: 0.05,
+                   label: { Text("Print speed") },
+                   minimumValueLabel: { Text("20%").font(.caption2) },
+                   maximumValueLabel: { Text("200%").font(.caption2) }) { editing in
+                if !editing, let d = dragging {
+                    set(Int((d * 100).rounded()))
+                    sent = d
+                    sentAt = Date()
+                    dragging = nil
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        if Date().timeIntervalSince(sentAt) >= 4.9 { sent = nil }
+                    }
+                }
+            }
+        }
+        .onChange(of: value) { _, new in
+            if let s = sent, abs(new - s) < 0.01 { sent = nil }
+        }
     }
 }
 

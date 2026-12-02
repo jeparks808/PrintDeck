@@ -220,3 +220,54 @@ public struct BedMesh: Sendable, Equatable {
         return [(.backLeft, bl - m), (.backRight, br - m), (.frontLeft, fl - m), (.frontRight, fr - m)]
     }
 }
+
+/// One finished (or stopped) job from Moonraker's print history.
+public struct HistoryJob: Sendable, Equatable, Identifiable, Hashable {
+    public var id: String
+    public var filename: String
+    /// "completed", "cancelled", "error", "klippy_shutdown", "in_progress", …
+    public var status: String
+    public var start: Date
+    public var end: Date?
+    public var printDuration: Double
+    public var filamentUsed: Double
+    /// Whether the file is still on the printer, so it can be printed again.
+    public var exists: Bool
+    /// Largest thumbnail, relative to the gcodes root (the file's folder already added).
+    public var thumbnail: String?
+
+    public var displayName: String {
+        let name = (filename as NSString).lastPathComponent
+        return name.hasSuffix(".gcode") ? String(name.dropLast(6)) : name
+    }
+
+    public init(id: String, filename: String, status: String, start: Date, end: Date?, printDuration: Double,
+                filamentUsed: Double, exists: Bool, thumbnail: String?) {
+        self.id = id
+        self.filename = filename
+        self.status = status
+        self.start = start
+        self.end = end
+        self.printDuration = printDuration
+        self.filamentUsed = filamentUsed
+        self.exists = exists
+        self.thumbnail = thumbnail
+    }
+}
+
+/// Moonraker's job totals.
+public struct HistoryTotals: Sendable, Equatable {
+    public var jobs: Int = 0
+    /// Seconds spent printing (not counting heating or pauses).
+    public var printTime: Double = 0
+    /// mm of filament.
+    public var filamentUsed: Double = 0
+    public var longestPrint: Double = 0
+    public init() {}
+}
+
+/// "1008h 19m", the way the printer's own screen writes it.
+public func formatLifetime(_ seconds: Double) -> String {
+    let m = Int(max(0, seconds) / 60)
+    return "\(m / 60)h \(m % 60)m"
+}
