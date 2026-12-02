@@ -21,8 +21,9 @@ struct DesignView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 CanvasHost(canvas: m.canvas).ignoresSafeArea(edges: .horizontal)
-                    .overlay { DimensionLabels(labels: m.labels) }
+                    .overlay { DimensionLabels(labels: m.labels) { m.labelTapped($0) } }
                     .overlay(alignment: .bottomLeading) { ViewControls(canvas: m.canvas, hasSelection: !m.selection.isEmpty).padding(8) }
+                    .overlay(alignment: .bottomTrailing) { ToolControls().padding(8) }
                 topBar(m)
                 if let r = m.readout { Text(r).font(.callout.bold()).padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white).padding(.top, 92) }
@@ -61,6 +62,7 @@ struct DesignView: View {
             switch r {
             case .size(let a): promptText = m.single.map { DesignCanvas.g($0.axisLengths[a]) } ?? ""
             case .position(let a): promptText = DesignCanvas.g(m.position(a))
+            case .ruler(let a): promptText = DesignCanvas.g(m.rulerOffset(a))
             default: promptText = ""
             }
             prompt = r
@@ -73,6 +75,7 @@ struct DesignView: View {
                 case .models: ModelPicker(importFromFiles: { sheet = nil; importing = true },
                                           download: { sheet = nil; promptText = ""; prompt = .download }) { sheet = nil }
                 case .pick: PickShapes { sheet = nil }
+                case .text: TextSheet { sheet = nil }
                 }
             }
             .presentationDetents([.medium, .large])
@@ -125,6 +128,7 @@ struct DesignView: View {
         case .size(let a): if let v { m.setSize(v, axis: a) }
         case .position(let a): if let v { m.setPosition(v, axis: a) }
         case .scale(let a): if let v { m.setScale(v, axis: a) }
+        case .ruler(let a): if let v { m.setRulerOffset(v, axis: a) }
         }
     }
 
@@ -172,9 +176,10 @@ struct DesignView: View {
 /// The sizes beside the selection while dragging a Select handle.
 private struct DimensionLabels: View {
     let labels: [CanvasLabel]
+    var tapped: (Int) -> Void = { _ in }
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear
+            Color.clear.allowsHitTesting(false)
             ForEach(labels) { l in
                 Text(l.text)
                     .font(.caption.monospacedDigit().weight(.semibold))
@@ -182,10 +187,52 @@ private struct DimensionLabels: View {
                     .background(l.hot ? Color.white : Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(.black)
                     .overlay { if l.hot { RoundedRectangle(cornerRadius: 4).stroke(Color.orange, lineWidth: 1.5) } }
+                    .padding(6)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tapped(l.id) }
+                    .allowsHitTesting(l.tappable)
                     .position(l.point)
             }
         }
-        .allowsHitTesting(false)
+    }
+}
+
+/// Tinkercad's tools down the canvas's right edge: workplane, ruler, align, mirror, show all.
+private struct ToolControls: View {
+    @Environment(PrinterStore.self) private var store
+    var body: some View {
+        let m = store.design
+        VStack(spacing: 8) {
+            Menu {
+                Button("Put it on a face…", systemImage: "square.on.square") { m.tool = .workplane }
+                if m.hasWorkplane { Button("Back to the plate", systemImage: "arrow.uturn.backward") { m.clearWorkplane() } }
+            } label: { round("square.grid.3x3.topleft.filled", on: m.tool == .workplane || m.hasWorkplane) }
+                .accessibilityLabel("Workplane")
+            Menu {
+                Button("Place the ruler…", systemImage: "ruler") { m.tool = .ruler }
+                if m.hasRuler { Button("Put the ruler away", systemImage: "xmark") { m.putRulerAway() } }
+            } label: { round("ruler", on: m.tool == .ruler || m.hasRuler) }
+                .accessibilityLabel("Ruler")
+            Button { m.tool = m.tool == .align ? .none : .align } label: { round("align.horizontal.left", on: m.tool == .align) }
+                .disabled(m.selection.count < 2)
+                .accessibilityLabel("Align")
+            Button { m.tool = m.tool == .mirror ? .none : .mirror } label: {
+                round("arrow.left.and.right.righttriangle.left.righttriangle.right", on: m.tool == .mirror)
+            }
+                .disabled(m.selection.isEmpty)
+                .accessibilityLabel("Mirror")
+            if m.hiddenCount > 0 {
+                Button { m.showAll() } label: { round("lightbulb", on: true) }
+                    .accessibilityLabel("Show all \(m.hiddenCount) hidden")
+            }
+        }
+    }
+
+    private func round(_ icon: String, on: Bool) -> some View {
+        Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+            .frame(width: 40, height: 40)
+            .background(on ? AnyShapeStyle(Color.orange.opacity(0.85)) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+            .foregroundStyle(.white)
     }
 }
 
@@ -223,10 +270,11 @@ private struct ViewControls: View {
 struct ExportedFile: Identifiable { let url: URL; var id: URL { url } }
 
 enum DesignSheet: Identifiable, Hashable {
-    case designs, models, pick
+    case designs, models, pick, text
     case part(String, Int?)
     var id: String {
         switch self {
+        case .text: "text"
         case .designs: "designs"
         case .models: "models"
         case .pick: "pick"
@@ -236,7 +284,7 @@ enum DesignSheet: Identifiable, Hashable {
 }
 
 enum DesignPrompt: Hashable {
-    case rename, download, savePart, size(Int), position(Int), scale(Int)
+    case rename, download, savePart, size(Int), position(Int), scale(Int), ruler(Int)
     var title: String {
         switch self {
         case .rename: "Rename design"
@@ -245,6 +293,7 @@ enum DesignPrompt: Hashable {
         case .size(let a): ["Width", "Depth", "Height"][a]
         case .position(let a): ["X (centre)", "Y (centre)", "Lift (bottom)"][a]
         case .scale(let a): "Scale \(["X", "Y", "Z"][a])"
+        case .ruler(let a): "Distance from the ruler (\(["X", "Y"][a]))"
         }
     }
     var message: String {
@@ -258,7 +307,7 @@ enum DesignPrompt: Hashable {
     }
     var placeholder: String { self == .download ? "https://…" : "" }
     var action: String { self == .download ? "Download" : self == .savePart ? "Save" : "Set" }
-    var numeric: Bool { switch self { case .size, .position, .scale: true; default: false } }
+    var numeric: Bool { switch self { case .size, .position, .scale, .ruler: true; default: false } }
 }
 
 private struct InfoChip: View {
@@ -359,34 +408,166 @@ private func partIcon(_ t: String) -> String {
      "edgeHole": "circle.dashed", "roundedBox": "square.fill", "roundedCylinder": "capsule.fill", "gear": "gearshape.fill"][t] ?? "puzzlepiece"
 }
 
+/// One thing in the shape library.
+private struct LibraryItem: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    var tint: Color = .accentColor
+    var dashed = false
+    let category: String
+}
+
+/// The shape library, as Tinkercad sorts it: categories, search, and favourites (touch and hold a tile).
 private struct AddPanel: View {
     @Environment(PrinterStore.self) private var store
     @Binding var sheet: DesignSheet?
+    @AppStorage("PDDesignLibraryCategory") private var category = "Basic shapes"
+    @AppStorage("PDDesignFavourites") private var favouritesText = ""
+    @State private var search = ""
     private let rows = [GridItem(.adaptive(minimum: 74), spacing: 8)]
 
+    static let categories = ["Favourites", "Basic shapes", "Hardware", "Generators", "Text & models"]
+
+    private var favourites: [String] { favouritesText.split(separator: ",").map(String.init) }
+
+    private var items: [LibraryItem] {
+        var r: [LibraryItem] = DesignShape.kinds.map {
+            LibraryItem(id: "shape." + $0, title: DesignShape.title(forKind: $0), icon: shapeIcon($0), category: "Basic shapes")
+        }
+        r.append(LibraryItem(id: "hole.box", title: "Box hole", icon: "cube", tint: .gray, dashed: true, category: "Basic shapes"))
+        r.append(LibraryItem(id: "hole.cylinder", title: "Cylinder hole", icon: "cylinder", tint: .gray, dashed: true, category: "Basic shapes"))
+        for t in DesignParts.types {
+            let hw = ["bolt", "nut", "threadedHole", "screwHole", "edgeHole", "gear"].contains(t)
+            r.append(LibraryItem(id: "part." + t, title: t == "roundedCylinder" ? "Round cylinder" : DesignParts.title(t), icon: partIcon(t),
+                                 tint: DesignParts.isHole(t) ? .gray : .orange, dashed: DesignParts.isHole(t),
+                                 category: hw ? "Hardware" : "Basic shapes"))
+        }
+        for t in Generators.types {
+            r.append(LibraryItem(id: "part." + t, title: DesignParts.title(t), icon: generatorIcon(t), tint: .purple, category: "Generators"))
+        }
+        r.append(LibraryItem(id: "text", title: "Text", icon: "textformat", tint: .pink, category: "Text & models"))
+        r.append(LibraryItem(id: "models", title: "Models & your parts…", icon: "shippingbox", tint: .green, category: "Text & models"))
+        return r
+    }
+
     var body: some View {
-        let m = store.design
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Shapes").font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: rows, spacing: 8) {
-                ForEach(DesignShape.kinds, id: \.self) { k in
-                    Tile(title: DesignShape.title(forKind: k), icon: shapeIcon(k)) { m.addShape(k, hole: false) }
-                }
-                Tile(title: "Box hole", icon: "cube", tint: .gray, dashed: true) { m.addShape("box", hole: true) }
-                Tile(title: "Cylinder hole", icon: "cylinder", tint: .gray, dashed: true) { m.addShape("cylinder", hole: true) }
+        let all = items
+        let q = search.trimmingCharacters(in: .whitespaces)
+        let shown = !q.isEmpty ? all.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.category.localizedCaseInsensitiveContains(q) }
+            : category == "Favourites" ? favourites.compactMap { f in all.first { $0.id == f } }
+            : all.filter { $0.category == category }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search shapes", text: $search).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary) }
             }
-            Text("Library").font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: rows, spacing: 8) {
-                ForEach(DesignParts.types, id: \.self) { t in
-                    Tile(title: t == "roundedCylinder" ? "Round cylinder" : DesignParts.title(t), icon: partIcon(t),
-                         tint: DesignParts.isHole(t) ? .gray : .orange, dashed: DesignParts.isHole(t)) { sheet = .part(t, nil) }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 8))
+            if q.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Self.categories, id: \.self) { c in
+                            Button { category = c } label: {
+                                Label(c, systemImage: c == "Favourites" ? "star.fill" : "")
+                                    .labelStyle(c == "Favourites" ? AnyLabelStyle(.titleAndIcon) : AnyLabelStyle(.titleOnly))
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(category == c ? Color.accentColor.opacity(0.35) : Color(white: 0.16), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
-                Tile(title: "Models…", icon: "shippingbox", tint: .green) { sheet = .models }
+            }
+            if shown.isEmpty {
+                Text(category == "Favourites" && q.isEmpty ? "Touch and hold any shape to add it to your favourites." : "Nothing matches.")
+                    .font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
+            }
+            LazyVGrid(columns: rows, spacing: 8) {
+                ForEach(shown) { it in
+                    Tile(title: it.title, icon: it.icon, tint: it.tint, dashed: it.dashed) { use(it) }
+                        .overlay(alignment: .topTrailing) {
+                            if favourites.contains(it.id) { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow).padding(4) }
+                        }
+                        .contextMenu {
+                            Button(favourites.contains(it.id) ? "Remove from favourites" : "Add to favourites",
+                                   systemImage: favourites.contains(it.id) ? "star.slash" : "star") { toggleFavourite(it.id) }
+                        }
+                }
             }
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
     }
+
+    private func toggleFavourite(_ id: String) {
+        var f = favourites
+        if let i = f.firstIndex(of: id) { f.remove(at: i) } else { f.append(id) }
+        favouritesText = f.joined(separator: ",")
+    }
+
+    private func use(_ it: LibraryItem) {
+        let m = store.design
+        switch it.id {
+        case "text": sheet = .text
+        case "models": sheet = .models
+        case "hole.box": m.addShape("box", hole: true)
+        case "hole.cylinder": m.addShape("cylinder", hole: true)
+        default:
+            if it.id.hasPrefix("shape.") { m.addShape(String(it.id.dropFirst(6)), hole: false) }
+            else if it.id.hasPrefix("part.") { sheet = .part(String(it.id.dropFirst(5)), nil) }
+        }
+    }
+}
+
+private func generatorIcon(_ t: String) -> String {
+    ["star": "star.fill", "heart": "heart.fill", "twist": "hurricane", "spring": "lines.measurement.vertical", "pipe": "arrow.turn.down.right"][t] ?? "wand.and.stars"
+}
+
+/// Letters & numbers: type it, pick a font, height and thickness.
+private struct TextSheet: View {
+    @Environment(PrinterStore.self) private var store
+    let done: () -> Void
+    @AppStorage("PDDesignTextFont") private var font = "HelveticaNeue-Bold"
+    @AppStorage("PDDesignTextHeight") private var height = 10.0
+    @AppStorage("PDDesignTextDepth") private var depth = 3.0
+    @State private var text = "PrintDeck"
+
+    var body: some View {
+        Form {
+            Section("Text") {
+                TextField("Text", text: $text, axis: .vertical).lineLimit(1...4)
+            }
+            Section {
+                Picker("Font", selection: $font) {
+                    ForEach(DesignModel.fonts, id: \.name) { f in Text(f.title).font(.custom(f.name, size: 17)).tag(f.name) }
+                }
+                Stepper("Letter height  \(DesignCanvas.g(Float(height))) mm", value: $height, in: 2...200, step: 1)
+                Stepper("Thickness  \(DesignCanvas.g(Float(depth))) mm", value: $depth, in: 0.4...50, step: 0.4)
+            } footer: { Text("Letter height is the height of the capitals. New lines make more rows.") }
+        }
+        .navigationTitle("Letters & numbers")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Add") {
+                    store.design.addText(text, font: font, height: Float(height), depth: Float(depth))
+                    done()
+                }
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+}
+
+/// A type-erased label style, so one Label can switch between icon-and-title and title only.
+private struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ s: S) { make = { AnyView(s.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
 private struct Stepper3: View {
@@ -443,6 +624,9 @@ private struct EditPanel: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(m.selectionLocked ? .orange : .gray)
                     .accessibilityLabel(m.selectionLocked ? "Unlock" : "Lock")
+                    Button { m.hideSelection() } label: { Image(systemName: "eye.slash") }
+                        .buttonStyle(.bordered).controlSize(.small).tint(.gray)
+                        .accessibilityLabel("Hide")
                 }
                 HStack(spacing: 8) {
                     ForEach(DesignModel.colors.indices, id: \.self) { i in

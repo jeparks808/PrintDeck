@@ -34,6 +34,20 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
     var multiSelect = false
     var snap: Float = 1
 
+    /// Tinkercad's tools that take the next tap: put a workplane on a face, place the ruler, align, mirror.
+    enum Tool: Equatable { case none, workplane, ruler, align, mirror }
+    var tool = Tool.none { didSet { if tool != oldValue { toolChanged?(tool); readoutChanged?(toolHint); drawOverlay() } } }
+    var toolChanged: ((Tool) -> Void)?
+    /// Where new shapes go: a frame on a shape's face (x, y along it, z out of it); nil for the plate.
+    var workplane: Mat4? { didSet { drawWorkplane(); workplaneChanged?(workplane != nil) } }
+    var workplaneChanged: ((Bool) -> Void)?
+    /// The ruler's corner on the plate; it shows distances to the selection. Nil when put away.
+    var ruler: SIMD3<Float>? { didSet { drawRuler(); drawOverlay(); rulerChanged?(ruler != nil) } }
+    var rulerChanged: ((Bool) -> Void)?
+    /// Align dot tapped: axis, 0 low / 1 centre / 2 high. Mirror arrow tapped: axis.
+    var alignTapped: ((Int, Int) -> Void)?
+    var mirrorTapped: ((Int) -> Void)?
+
     var selectionChanged: ((IndexSet) -> Void)?
     var willMove: (() -> Void)?
     /// Shapes moved (done: the drag ended): the canvas's shapes are the new ones.
@@ -50,6 +64,8 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
     private let cameraNode = SCNNode()
     private let shapesNode = SCNNode()
     private let overlayNode = SCNNode()
+    private let workplaneNode = SCNNode()
+    private let rulerNode = SCNNode()
     private var geometryCache: [ObjectIdentifier: SCNGeometry] = [:]
     private var nodes: [SCNNode] = []
 
@@ -85,6 +101,8 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         scene.rootNode.addChildNode(makePlate())
         scene.rootNode.addChildNode(shapesNode)
         scene.rootNode.addChildNode(overlayNode)
+        scene.rootNode.addChildNode(workplaneNode)
+        scene.rootNode.addChildNode(rulerNode)
 
         let one = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
         one.maximumNumberOfTouches = 1
@@ -198,6 +216,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
             g.materials = [m]
             nodes[i].geometry = g
             nodes[i].renderingOrder = s.hole ? 10 : 0
+            nodes[i].isHidden = s.hidden
         }
         redraw()
     }
@@ -286,9 +305,14 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
 
     /// The frontmost shape under a point and where the ray meets it.
     private func shapeAt(_ p: CGPoint) -> (Int, SIMD3<Float>)? {
+        shapeHit(p).map { ($0.0, $0.1) }
+    }
+
+    /// The frontmost shape under a point, where the ray meets it and the face's outward normal there.
+    private func shapeHit(_ p: CGPoint) -> (Int, SIMD3<Float>, SIMD3<Float>)? {
         let (o, d) = ray(p)
-        var best: Float = 1e30, bi = -1
-        for (idx, s) in shapes.enumerated() {
+        var best: Float = 1e30, bi = -1, bt = -1
+        for (idx, s) in shapes.enumerated() where !s.hidden {
             guard let mi = s.matrix.inverse else { continue }
             let lo = mi.apply(Vec3(o.x, o.y, o.z)).simd
             let m = mi.m
@@ -309,10 +333,16 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
                 let v = simd_dot(ld, qv) * inv
                 if v < 0 || u + v > 1 { continue }
                 let tt = simd_dot(e2, qv) * inv
-                if tt > 0 && tt < best { best = tt; bi = idx }
+                if tt > 0 && tt < best { best = tt; bi = idx; bt = i }
             }
         }
-        return bi >= 0 ? (bi, o + d * best) : nil
+        guard bi >= 0 else { return nil }
+        let s = shapes[bi], t = s.mesh.tris, b = bt * 9
+        let w = (0..<3).map { k in s.matrix.apply(Vec3(t[b + k * 3], t[b + k * 3 + 1], t[b + k * 3 + 2])).simd }
+        var n = simd_cross(w[1] - w[0], w[2] - w[0])
+        n = simd_length(n) > 0 ? simd_normalize(n) : SIMD3(0, 0, 1)
+        if simd_dot(n, d) > 0 { n = -n }   // towards the viewer
+        return (bi, o + d * best, n)
     }
 
     private func planePoint(_ p: CGPoint, z: Float) -> SIMD3<Float>? {
@@ -428,7 +458,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
     }
 
     private func handleAt(_ p: CGPoint) -> Int {
-        guard gizmo != 0, !selection.isEmpty, !selectionLocked, let h = handles() else { return -1 }
+        guard gizmo != 0, tool == .none, !selection.isEmpty, !selectionLocked, let h = handles() else { return -1 }
         var best = -1
         var bestD: CGFloat = gizmo != 2 ? 30 : 22
         let ds = dirs()
@@ -560,6 +590,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
         let p = g.location(in: self)
+        if toolTap(p) { return }
         if handleAt(p) >= 0 { return }   // a tap on a handle keeps the selection
         if let h = selHandleAt(p) {
             if selection.count == 1 {
@@ -643,7 +674,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
                     }
                     dragMode = .none; dragOriginal = [:]; hotAxis = -1; sHandle = nil
                     readoutChanged?(nil)
-                    labelsChanged?([])
+                    sendLabels([])
                     drawOverlay()
                     moved?(true)
                 }
@@ -663,11 +694,11 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
                         if let q = project(SIMD3(hi.x + o, (lo.y + hi.y) / 2, lo.z)) {
                             out.append(CanvasLabel(id: 1, point: q, text: "Y " + Self.signed(dy), hot: dy != 0))
                         }
-                        labelsChanged?(out)
+                        sendLabels(out)
                     }
                     moved?(false)
                 }
-                if ending { dragMode = .none; dragOriginal = [:]; readoutChanged?(nil); labelsChanged?([]); moved?(true) }
+                if ending { dragMode = .none; dragOriginal = [:]; readoutChanged?(nil); sendLabels([]); moved?(true); drawOverlay() }
             default:
                 g.setTranslation(.zero, in: self)
                 azimuth -= Float(tr.x) * 0.010
@@ -774,7 +805,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
     var selectionLocked: Bool { selection.contains { $0 < shapes.count && shapes[$0].locked } }
 
     private func selHandleAt(_ p: CGPoint) -> SelHandle? {
-        guard gizmo == 0, !selection.isEmpty, !selectionLocked, let f = selFrame(), let hh = handles() else { return nil }
+        guard gizmo == 0, tool == .none, !selection.isEmpty, !selectionLocked, let f = selFrame(), let hh = handles() else { return nil }
         var best: SelHandle?
         var bestD: CGFloat = 26
         for (k, w) in pointHandles(f) {
@@ -897,7 +928,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
 
     /// Width / depth / height beside the box (and the lift under it), as Tinkercad shows them while dragging.
     private func emitLabels(hot: SIMD3<Float>, lift: Bool) {
-        guard let f = selFrame() else { labelsChanged?([]); return }
+        guard let f = selFrame() else { sendLabels([]); return }
         let o = handleSize * 2.2, h = f.h
         var out: [CanvasLabel] = []
         let spots: [SIMD3<Float>] = [SIMD3(0, -h.y - o, -h.z), SIMD3(h.x + o, 0, -h.z), SIMD3(h.x + o, -h.y - o, 0)]
@@ -907,7 +938,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         if lift, let (lo, hi) = selectionBounds(), let p = project(SIMD3(hi.x + o, (lo.y + hi.y) / 2, lo.z / 2)) {
             out.append(CanvasLabel(id: 3, point: p, text: "↑ " + Self.g(lo.z), hot: true))
         }
-        labelsChanged?(out)
+        sendLabels(out)
     }
 
     private func drawSelectTool() {
@@ -981,6 +1012,201 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    // MARK: Tools: workplane, ruler, align, mirror
+
+    private var lastLabels: [CanvasLabel] = []
+    private func sendLabels(_ l: [CanvasLabel]) {
+        guard l != lastLabels else { return }
+        lastLabels = l
+        labelsChanged?(l)
+    }
+
+    private var toolHint: String? {
+        switch tool {
+        case .none: nil
+        case .workplane: "Tap a face to build on it, or the plate to go back"
+        case .ruler: "Tap the plate where the ruler goes"
+        case .align: "Tap a dot to line the shapes up"
+        case .mirror: "Tap an arrow to flip the selection"
+        }
+    }
+
+    /// The point on the workplane (or plate) under the finger.
+    private func platePoint(_ p: CGPoint) -> SIMD3<Float>? { planePoint(p, z: 0) }
+
+    private func toolTap(_ p: CGPoint) -> Bool {
+        switch tool {
+        case .none: return false
+        case .workplane:
+            if let (_, at, n) = shapeHit(p) { workplane = Self.frame(at: at, normal: n) } else { workplane = nil }
+            tool = .none
+            return true
+        case .ruler:
+            if let q = platePoint(p) {
+                let s = snap > 0 ? snap : 1
+                ruler = SIMD3((q.x / s).rounded() * s, (q.y / s).rounded() * s, 0)
+            }
+            tool = .none
+            return true
+        case .align, .mirror:
+            if let hit = toolMarkAt(p) {
+                if tool == .align { alignTapped?(hit.0, hit.1) } else { mirrorTapped?(hit.0) }
+                return true
+            }
+            if shapeAt(p) == nil { tool = .none; return false }
+            return false
+        }
+    }
+
+    /// x and y along a face, z out of it, at a point.
+    static func frame(at p: SIMD3<Float>, normal n: SIMD3<Float>) -> Mat4 {
+        let z = simd_normalize(n)
+        let x = abs(z.z) > 0.99 ? SIMD3<Float>(1, 0, 0) : simd_normalize(simd_cross(SIMD3(0, 0, 1), z))
+        let y = simd_cross(z, x)
+        return Mat4([x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, p.x, p.y, p.z, 1])
+    }
+
+    private func drawWorkplane() {
+        workplaneNode.childNodes.forEach { $0.removeFromParentNode() }
+        guard let w = workplane else { scnView.setNeedsDisplay(); return }
+        let half: Float = 40
+        var v: [SCNVector3] = []
+        var i = -half
+        while i <= half {
+            v += [SCNVector3(i, -half, 0.15), SCNVector3(i, half, 0.15), SCNVector3(-half, i, 0.15), SCNVector3(half, i, 0.15)]
+            i += 10
+        }
+        let grid = SCNNode(geometry: lines(v, UIColor(red: 1, green: 0.6, blue: 0.2, alpha: 0.9)))
+        let plane = SCNPlane(width: CGFloat(half * 2), height: CGFloat(half * 2))
+        let m = flat(UIColor(red: 1, green: 0.55, blue: 0.1, alpha: 0.18))
+        m.writesToDepthBuffer = false
+        plane.materials = [m]
+        let pn = SCNNode(geometry: plane)
+        pn.position = SCNVector3(0, 0, 0.1)
+        let n = SCNNode()
+        n.transform = SCNMatrix4(w)
+        n.addChildNode(pn)
+        n.addChildNode(grid)
+        n.renderingOrder = 50
+        workplaneNode.addChildNode(n)
+    }
+
+    private func drawRuler() {
+        rulerNode.childNodes.forEach { $0.removeFromParentNode() }
+        guard let r = ruler else { return }
+        let len: Float = 120
+        var v = [SCNVector3(r), SCNVector3(r + SIMD3(len, 0, 0)), SCNVector3(r), SCNVector3(r + SIMD3(0, len, 0))]
+        for k in 1...Int(len / 5) {
+            let t = Float(k) * 5, l: Float = k % 2 == 0 ? 4 : 2
+            v += [SCNVector3(r + SIMD3(t, 0, 0)), SCNVector3(r + SIMD3(t, -l, 0)), SCNVector3(r + SIMD3(0, t, 0)), SCNVector3(r + SIMD3(-l, t, 0))]
+        }
+        let n = SCNNode(geometry: lines(v, UIColor(red: 1, green: 0.75, blue: 0.2, alpha: 1), onTop: true))
+        n.renderingOrder = 99
+        rulerNode.addChildNode(n)
+        let dot = SCNSphere(radius: 2)
+        dot.materials = [flat(UIColor(red: 1, green: 0.75, blue: 0.2, alpha: 1), onTop: true)]
+        let dn = SCNNode(geometry: dot)
+        dn.simdPosition = r
+        dn.renderingOrder = 99
+        rulerNode.addChildNode(dn)
+    }
+
+    /// With the ruler out: the selection's distance from it, its size and lift; tap one to type it.
+    private func rulerLabels() {
+        guard let r = ruler, tool == .none, let (lo, hi) = selectionBounds() else { sendLabels([]); return }
+        let o = handleSize * 2.2
+        let spots: [(Int, SIMD3<Float>, Float)] = [
+            (10, SIMD3((r.x + lo.x) / 2, r.y - o, 0), lo.x - r.x),
+            (11, SIMD3(r.x - o, (r.y + lo.y) / 2, 0), lo.y - r.y),
+            (12, SIMD3((lo.x + hi.x) / 2, lo.y - o, lo.z), hi.x - lo.x),
+            (13, SIMD3(hi.x + o, (lo.y + hi.y) / 2, lo.z), hi.y - lo.y),
+            (14, SIMD3(hi.x + o, lo.y - o, (lo.z + hi.z) / 2), hi.z - lo.z),
+            (15, SIMD3(lo.x - o, lo.y - o, lo.z / 2), lo.z),
+        ]
+        var out: [CanvasLabel] = []
+        for (id, at, v) in spots where id != 15 || abs(lo.z) > 0.05 {
+            guard let p = project(at) else { continue }
+            let prefix = id == 10 ? "→ " : id == 11 ? "↑ " : id == 15 ? "⤒ " : ""
+            out.append(CanvasLabel(id: id, point: p, text: prefix + Self.g(v), hot: id <= 11, tappable: true))
+        }
+        sendLabels(out)
+    }
+
+    private func drawBox(_ lo: SIMD3<Float>, _ hi: SIMD3<Float>) {
+        let c = [SIMD3(lo.x, lo.y, lo.z), SIMD3(hi.x, lo.y, lo.z), SIMD3(hi.x, hi.y, lo.z), SIMD3(lo.x, hi.y, lo.z),
+                 SIMD3(lo.x, lo.y, hi.z), SIMD3(hi.x, lo.y, hi.z), SIMD3(hi.x, hi.y, hi.z), SIMD3(lo.x, hi.y, hi.z)]
+        let e = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]
+        let box = SCNNode(geometry: lines(e.map { SCNVector3(c[$0]) }, UIColor(red: 0.35, green: 0.8, blue: 1, alpha: 0.95), onTop: true))
+        box.renderingOrder = 100
+        overlayNode.addChildNode(box)
+    }
+
+    /// Align: three dots per axis (low, centre, high) beside the box. Mirror: a double arrow through each axis.
+    private func toolMarks() -> [((Int, Int), SIMD3<Float>)] {
+        guard let (lo, hi) = selectionBounds() else { return [] }
+        let o = handleSize * 2.5, m = (lo + hi) * 0.5
+        if tool == .mirror {
+            return [((0, 0), SIMD3(hi.x + o * 1.4, m.y, m.z)), ((1, 0), SIMD3(m.x, lo.y - o * 1.4, m.z)), ((2, 0), SIMD3(m.x, m.y, hi.z + o * 1.4))]
+        }
+        guard selection.count >= 2 else { return [] }
+        var r: [((Int, Int), SIMD3<Float>)] = []
+        for k in 0..<3 {
+            r.append(((0, k), SIMD3([lo.x, m.x, hi.x][k], lo.y - o, lo.z)))
+            r.append(((1, k), SIMD3(hi.x + o, [lo.y, m.y, hi.y][k], lo.z)))
+            r.append(((2, k), SIMD3(lo.x - o, lo.y - o, [lo.z, m.z, hi.z][k])))
+        }
+        return r
+    }
+
+    private func toolMarkAt(_ p: CGPoint) -> (Int, Int)? {
+        var best: (Int, Int)?
+        var bestD: CGFloat = 26
+        for (k, w) in toolMarks() {
+            guard let s = project(w) else { continue }
+            let d = hypot(s.x - p.x, s.y - p.y)
+            if d < bestD { bestD = d; best = k }
+        }
+        return best
+    }
+
+    private func drawToolMarks() {
+        let sz = handleSize
+        let marks = toolMarks()
+        if tool == .align {
+            for a in 0..<3 {   // the line each axis's dots sit on
+                let pts = marks.filter { $0.0.0 == a }.map(\.1)
+                if pts.count == 3 {
+                    let ln = SCNNode(geometry: lines([SCNVector3(pts[0]), SCNVector3(pts[2])], Self.axisColors[a], onTop: true))
+                    ln.renderingOrder = 100
+                    overlayNode.addChildNode(ln)
+                }
+            }
+            for ((a, _), w) in marks {
+                for (rad, col, order) in [(sz * 0.75, UIColor.white, 101), (sz * 0.55, Self.axisColors[a], 102)] {
+                    let sp = SCNSphere(radius: CGFloat(rad))
+                    sp.materials = [flat(col, onTop: true)]
+                    let n = SCNNode(geometry: sp)
+                    n.simdPosition = w
+                    n.renderingOrder = order
+                    overlayNode.addChildNode(n)
+                }
+            }
+        } else {
+            for ((a, _), w) in marks {
+                let dir = Self.axis(a), col = Self.axisColors[a]
+                overlayNode.addChildNode(segment(w - dir * sz * 1.2, w + dir * sz * 1.2, radius: sz * 0.12, col))
+                for sgn: Float in [-1, 1] {
+                    let cone = SCNCone(topRadius: 0, bottomRadius: CGFloat(sz * 0.45), height: CGFloat(sz * 0.9))
+                    cone.materials = [flat(col, onTop: true)]
+                    let n = SCNNode(geometry: cone)
+                    n.renderingOrder = 102
+                    orient(n, at: w + dir * (sz * 1.5 * sgn), along: dir * sgn)
+                    overlayNode.addChildNode(n)
+                }
+            }
+        }
+    }
+
     // MARK: Overlay (selection box, handles, protractor)
 
     private static let axisColors = [UIColor(red: 0.95, green: 0.32, blue: 0.32, alpha: 1),
@@ -989,7 +1215,9 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
 
     private func drawOverlay() {
         overlayNode.childNodes.forEach { $0.removeFromParentNode() }
+        if dragMode == .none || dragMode == .orbit { rulerLabels() }
         guard let (lo, hi) = selectionBounds() else { return }
+        if tool == .align || tool == .mirror { drawBox(lo, hi); drawToolMarks(); return }
         if gizmo == 0 || selectionLocked { drawSelectTool(); return }
         // the selection's box
         let c = [SIMD3(lo.x, lo.y, lo.z), SIMD3(hi.x, lo.y, lo.z), SIMD3(hi.x, hi.y, lo.z), SIMD3(lo.x, hi.y, lo.z),
@@ -1105,6 +1333,8 @@ struct CanvasLabel: Identifiable, Equatable {
     let point: CGPoint
     let text: String
     let hot: Bool
+    /// Tap to type it (the ruler's numbers).
+    var tappable = false
 }
 
 extension Vec3 { var simd: SIMD3<Float> { SIMD3(x, y, z) } }

@@ -300,3 +300,34 @@ func fixture(_ name: String) throws -> Any {
     #expect(Slicer.thumbnail(model, size: 32, hex: "#FF0000")?.count == 32 * 32 * 4)
     ud.removePersistentDomain(forName: "PrintDeckSliceTest")
 }
+
+/// Every edge is used once each way: closed and consistently wound.
+private func isClosed(_ t: [Float]) -> Bool {
+    struct K: Hashable { let a: [Float], b: [Float] }
+    var count: [K: Int] = [:]
+    var i = 0
+    while i + 8 < t.count {
+        let v = [Array(t[i..<i + 3]), Array(t[i + 3..<i + 6]), Array(t[i + 6..<i + 9])]
+        for k in 0..<3 { count[K(a: v[k], b: v[(k + 1) % 3]), default: 0] += 1 }
+        i += 9
+    }
+    return count.allSatisfy { count[K(a: $0.key.b, b: $0.key.a)] == $0.value }
+}
+
+@Test func polygonsWithHolesAndGenerators() throws {
+    // a 10 mm square with a 4 mm square hole, given in the "wrong" directions
+    let outer: [SIMD2<Float>] = [SIMD2(0, 0), SIMD2(0, 10), SIMD2(10, 10), SIMD2(10, 0)]
+    let hole: [SIMD2<Float>] = [SIMD2(3, 3), SIMD2(7, 3), SIMD2(7, 7), SIMD2(3, 7)]
+    let tri = Polygon2D.triangulate([outer, hole])
+    var area: Float = 0
+    var i = 0
+    while i + 2 < tri.count { area += Polygon2D.area([tri[i], tri[i + 1], tri[i + 2]]); i += 3 }
+    #expect(abs(area - 84) < 0.01)
+    #expect(isClosed(Polygon2D.extrude([outer, hole], height: 2)))
+    for t in Generators.types {
+        let p = DesignParts.stock(t)
+        let m = try #require(Generators.make(t, p), "\(t)")
+        #expect(m.count >= 9 * 12 && isClosed(m), "\(t)")
+        #expect(DesignParts.part(t, p, x: 50, y: 50) != nil)
+    }
+}

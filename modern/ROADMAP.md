@@ -95,13 +95,14 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] E2. View controls on the canvas: view from top / front / back / left / right / angled, home, fit the
       selection, zoom in and out.
 - [x] E3. Lock a shape (padlock): it can be picked but not moved, sized or turned by hand.
-- [ ] E4. Hide shapes and Show all.
-- [ ] E5. Shape library by category with search and favourites (basic shapes, hardware, your parts, models).
-- [ ] E6. Letters and numbers (text as a shape).
-- [ ] E7. Workplane: drop a temporary plate on any face and build on it.
-- [ ] E8. Ruler: place it and read distances from it to each shape.
-- [ ] E9. Shape generators: springs, coils, bent pipes, stacks and the like, with sliders.
-- [ ] E10. On-canvas Align and Mirror (dots and arrows on the selection, as in Tinkercad).
+- [x] E4. Hide shapes and Show all (hidden shapes aren't sent to the slicer).
+- [x] E5. Shape library by category (basic shapes, hardware, generators, text & models) with search and favourites
+      (touch and hold a tile).
+- [x] E6. Letters and numbers (text as a shape).
+- [x] E7. Workplane: drop a temporary plate on any face and build on it.
+- [x] E8. Ruler: place it and read the selection's distance from it, size and lift; tap a number to type it.
+- [x] E9. Shape generators: star, heart, twisted prism (vase), spring, bent pipe, each with its settings.
+- [x] E10. On-canvas Align and Mirror (dots and arrows on the selection, as in Tinkercad).
 
 ### D. Printers and connection
 - [ ] D1. SDCP (stock and OpenCentauri firmware): websocket status and commands, camera on port 3031, files and

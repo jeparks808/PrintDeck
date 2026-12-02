@@ -174,6 +174,8 @@ public struct DesignShape: Sendable, Identifiable {
     public internal(set) var children: [DesignShape]?
     public internal(set) var mesh: MeshData
     public var hole = false
+    /// Hidden (Tinkercad's light bulb): not drawn, not picked, not sent to the slicer, until Show all.
+    public var hidden = false
     /// Locked (Tinkercad's padlock): it can be picked, but not moved, sized or turned by hand.
     public var locked = false
     /// 0xRRGGBB
@@ -199,7 +201,7 @@ public struct DesignShape: Sendable, Identifiable {
     public func duplicated() -> DesignShape {
         var s = DesignShape(kind: kind, mesh: mesh, matrix: matrix)
         s.children = children; s.hole = hole; s.color = color; s.partType = partType; s.parameters = parameters
-        s.meshName = meshName; s.meshId = meshId; s.options = options
+        s.meshName = meshName; s.meshId = meshId; s.options = options; s.locked = locked
         return s
     }
 
@@ -402,7 +404,7 @@ public enum DesignParts {
         if t.hasPrefix("shape.") { return DesignShape.title(forKind: String(t.dropFirst(6))) + " options" }
         return ["bolt": "Bolt", "nut": "Nut", "threadedHole": "Threaded hole", "screwHole": "Screw hole",
                 "edgeHole": "Rounded hole", "roundedBox": "Rounded box", "roundedCylinder": "Rounded cylinder",
-                "gear": "Gear"][t] ?? t
+                "gear": "Gear"][t] ?? Generators.title(t) ?? t
     }
 
     public static func isHole(_ t: String) -> Bool { ["threadedHole", "screwHole", "edgeHole"].contains(t) }
@@ -446,7 +448,7 @@ public enum DesignParts {
                                         choice("bottomEdge", "Bottom", edges), num("bottomSize", "Bottom size", 0.2, 50, 0.5)]
         case "gear": return [num("teeth", "Teeth", 6, 150, 1, ""), num("module", "Module", 0.5, 6, 0.25),
                              num("thickness", "Thickness", 1, 100, 1), num("bore", "Bore", 0, 100, 0.5)]
-        default: return []
+        default: return Generators.spec(t) ?? []
         }
     }
 
@@ -461,7 +463,7 @@ public enum DesignParts {
         case "roundedBox": return ["width": 30, "depth": 20, "height": 15, "edge": 0, "radius": 3]
         case "roundedCylinder": return ["diameter": 20, "height": 20, "topEdge": 0, "topSize": 2, "bottomEdge": 1, "bottomSize": 1]
         case "gear": return ["teeth": 20, "module": 1, "thickness": 6, "bore": 5]
-        default: return [:]
+        default: return Generators.stock(t) ?? [:]
         }
     }
 
@@ -500,7 +502,7 @@ public enum DesignParts {
         case "roundedBox": return "\(g(v(p, "width"))) × \(g(v(p, "depth"))) × \(g(v(p, "height"))) mm box, \(edgeWord(i(p, "edge"))) edges"
         case "roundedCylinder": return "Ø\(g(v(p, "diameter"))) × \(g(v(p, "height"))) mm cylinder"
         case "gear": return String(format: "%d-tooth gear, module %@, Ø%.1f mm", i(p, "teeth"), g(v(p, "module")), v(p, "module") * Double(i(p, "teeth") + 2))
-        default: return title(t)
+        default: return Generators.describe(t, p) ?? title(t)
         }
     }
 
@@ -539,7 +541,7 @@ public enum DesignParts {
         case "roundedBox": r = PDPartRoundedBox(f("width"), f("depth"), f("height"), f("radius"), edge("edge"), &m)
         case "roundedCylinder": r = PDPartRoundedCylinder(f("diameter"), f("height"), edge("topEdge"), f("topSize"), edge("bottomEdge"), f("bottomSize"), &m)
         case "gear": r = PDPartGear(n("teeth"), f("module"), f("thickness"), f("bore"), &m)
-        default: return nil
+        default: return Generators.make(t, p)
         }
         let tris = takeMesh(&m)
         return r == 0 && !tris.isEmpty ? tris : nil
@@ -800,6 +802,7 @@ extension DesignShape {
         if let id = meshId { d["meshId"] = id; if children == nil { d["meshName"] = meshName ?? "Model" } }
         if let o = options { d["options"] = o }
         if locked { d["locked"] = true }
+        if hidden { d["hidden"] = true }
         if var kids = children {
             d["children"] = kids.indices.map { kids[$0].plist() }
             children = kids
@@ -856,6 +859,7 @@ extension DesignShape {
         s.hole = (d["hole"] as? Bool) ?? ((d["hole"] as? NSNumber)?.boolValue ?? false)
         s.color = (d["color"] as? NSNumber)?.uint32Value ?? 0x3B8FE0
         s.locked = (d["locked"] as? Bool) ?? ((d["locked"] as? NSNumber)?.boolValue ?? false)
+        s.hidden = (d["hidden"] as? Bool) ?? ((d["hidden"] as? NSNumber)?.boolValue ?? false)
         if let a = d["matrix"] as? [Any], a.count == 16 {
             s.matrix = Mat4(a.map { ($0 as? NSNumber)?.floatValue ?? Float(($0 as? Double) ?? 0) })
         }
@@ -961,10 +965,11 @@ public struct Design: Sendable {
     }
 
     /// The solid shapes' union as one binary STL, "<name> (design).stl" in Documents/PrintDeck. Ungrouped holes cut
-    /// nothing; their number is returned. Any thread.
+    /// nothing; their number is returned. Hidden shapes are left out. Any thread.
     public func exportSTL(progress: (@Sendable (Float) -> Void)? = nil) throws -> (url: URL, looseHoles: Int) {
-        let solids = shapes.filter { !$0.hole }
-        let loose = shapes.count - solids.count
+        let shown = shapes.filter { !$0.hidden }
+        let solids = shown.filter { !$0.hole }
+        let loose = shown.count - solids.count
         guard !solids.isEmpty else { throw DesignError("There are no solid shapes to slice.") }
         let tris: [Float]
         if solids.count == 1 { tris = solids[0].worldTriangles() }
