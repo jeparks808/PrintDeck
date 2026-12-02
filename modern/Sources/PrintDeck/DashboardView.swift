@@ -359,20 +359,42 @@ struct ControlsCard: View {
 }
 
 /// A fan with a slider. The printer is only told when you let go.
+///
+/// After you let go, the slider keeps your value until the printer reports it (or for a few seconds, if it never does):
+/// the printer's last reported speed is up to a poll behind, and showing it made the slider jump back to where it
+/// started, as if the drag hadn't worked.
 struct FanRow: View {
     let name: String
     let value: Double
     let set: (Double) -> Void
     @State private var dragging: Double?
+    @State private var sent: Double?
+    @State private var sentAt = Date.distantPast
+
+    private var shown: Double { dragging ?? sent ?? value }
 
     var body: some View {
         HStack {
             Text(name).frame(width: 50, alignment: .leading)
-            Slider(value: Binding(get: { dragging ?? value }, set: { dragging = $0 }), in: 0...1, step: 0.05) { editing in
-                if !editing, let d = dragging { set(d); dragging = nil }
+            Slider(value: Binding(get: { shown }, set: { dragging = $0 }), in: 0...1, step: 0.05) { editing in
+                if !editing, let d = dragging {
+                    set(d)
+                    sent = d
+                    sentAt = Date()
+                    dragging = nil
+                    // Give up waiting after 5 s and show what the printer reports (a print's own M106 can override it).
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        if Date().timeIntervalSince(sentAt) >= 4.9 { sent = nil }
+                    }
+                }
             }
-            Text("\(Int(((dragging ?? value) * 100).rounded()))%")
+            Text("\(Int((shown * 100).rounded()))%")
                 .font(.callout.monospacedDigit()).frame(width: 48, alignment: .trailing)
+        }
+        .onChange(of: value) { _, new in
+            // M106 rounds to 1/255, so "close" counts as confirmed.
+            if let s = sent, abs(new - s) < 0.03 { sent = nil }
         }
     }
 }
