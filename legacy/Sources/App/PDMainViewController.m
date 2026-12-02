@@ -42,6 +42,8 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 @property (nonatomic, strong) PDFilesCard *filesCard;
 @property (nonatomic, strong) PDCard *designCard;            // beside the job card: opens the 3D design page
 @property (nonatomic, strong) UILabel *designTitle, *designInfo;
+@property (nonatomic, strong) PDProgressBar *designBar;         // Send to slicer, running in the background
+@property (nonatomic) PDSliceState lastSliceState;
 @property (nonatomic, strong) UIImageView *designIcon;
 @property (nonatomic, strong) PDCard *canvasCard;            // right of the camera: the CANVAS filament slots
 @property (nonatomic, strong) PDCanvasView *canvasSlots;
@@ -158,7 +160,10 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 	self.designTitle.text = @"3D design";
 	self.designInfo = PDLabel([UIFont systemFontOfSize:13], PD_DIM);
 	self.designInfo.numberOfLines = 2;
-	for (UIView *s in [NSArray arrayWithObjects:self.designIcon, self.designTitle, self.designInfo, nil]) { s.userInteractionEnabled = NO; [self.designCard addSubview:s]; }
+	self.designBar = [[PDProgressBar alloc] initWithFrame:CGRectZero];
+	self.designBar.color = PD_GREEN;
+	self.designBar.hidden = YES;
+	for (UIView *s in [NSArray arrayWithObjects:self.designIcon, self.designTitle, self.designInfo, self.designBar, nil]) { s.userInteractionEnabled = NO; [self.designCard addSubview:s]; }
 	self.remainLabel.hidden = self.doneAtLabel.hidden = YES;  // folded into the hint line
 	self.canvasCard = [[PDCard alloc] initWithFrame:CGRectZero];
 	self.canvasCard.titleLabel.text = @"CANVAS";
@@ -244,6 +249,8 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 	[nc addObserver:self selector:@selector(connectionChanged) name:PDPrinterConnectionNotification object:p];
 	[nc addObserver:self selector:@selector(printerEvent:) name:PDPrinterEventNotification object:p];
 	[nc addObserver:self selector:@selector(graphSample) name:PDPrinterGraphNotification object:p];
+	[nc addObserver:self selector:@selector(designExportChanged) name:PDDesignExportNotification object:nil];
+	[nc addObserver:self selector:@selector(slicerChanged) name:PDSlicerNotification object:nil];
 	self.graphClock = [[PDGraphClock alloc] init];
 	self.frameTimer = [NSTimer timerWithTimeInterval:1.0 / 20 target:self selector:@selector(frame) userInfo:nil repeats:YES];
 	[[NSRunLoop mainRunLoop] addTimer:self.frameTimer forMode:NSRunLoopCommonModes];
@@ -304,6 +311,7 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 	self.designIcon.frame = CGRectMake(CGRectGetMaxX(dc) - 44, dc.origin.y - 2, 44, 44);
 	self.designTitle.frame = CGRectMake(dc.origin.x, dc.origin.y + 30, dc.size.width, 24);
 	self.designInfo.frame = CGRectMake(dc.origin.x, dc.origin.y + 54, dc.size.width, 34);
+	self.designBar.frame = CGRectMake(dc.origin.x, dc.origin.y + 80, dc.size.width, 6);
 	self.filesCard.frame = CGRectMake(g, jy + jh + 12, lw, H - g - (jy + jh + 12));
 	[self layoutJobCard];
 
@@ -575,7 +583,8 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 - (void)openDesignTap { [self openDesign:nil]; }
 
 // The 3D design page (Design card, printdeck://design). A modal over the dashboard like the Slice page; `name`
-// opens that saved design. Send to slicer closes it and opens the exported STL on the Slice page.
+// opens that saved design. Send to slicer runs in the background (PDDesignExport): when it's done, designExportChanged
+// closes the page and opens the exported STL on the Slice page, wherever in PrintDeck you are.
 - (void)openDesign:(NSString *)name {
 	if (!self.designPage) {
 		PDDesignPage *dp = [[PDDesignPage alloc] init];
@@ -583,7 +592,6 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 		dp.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 		__weak PDMainViewController *weakSelf = self;
 		dp.backHandler = ^{ [weakSelf closeDesign]; };
-		dp.sliceHandler = ^(NSString *stl) { [weakSelf closeDesign]; [weakSelf openSlice:stl]; };
 		self.designPage = dp;
 		[self updateCamera];
 		[self.view addSubview:dp];
@@ -605,7 +613,37 @@ static const int PDSpeeds[] = {50, 100, 130, 160};
 		completion:^(BOOL f) { [dp removeFromSuperview]; }];
 }
 
+// Send to slicer's progress on the Design card; when it's done, the Slice page opens with the model.
+- (void)designExportChanged {
+	PDDesignExport *e = [PDDesignExport shared];
+	[self refreshDesignCard];
+	if (e.running) return;
+	if (e.path) {
+		[self closeDesign];
+		[self openSlice:e.path];
+	} else if (e.error) {
+		[[[UIAlertView alloc] initWithTitle:@"Couldn't send to the slicer" message:e.error delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+	}
+}
+
+// Slicing carries on when the Slice page is closed (the Files card shows its progress). When it ends, the Slice
+// page comes back with the result, unless it's already in front.
+- (void)slicerChanged {
+	PDSliceState st = [PDSlicer shared].state, was = self.lastSliceState;
+	self.lastSliceState = st;
+	if (was != PDSliceRunning || (st != PDSliceDone && st != PDSliceFailed)) return;
+	if (self.slicePage && [self.view.subviews lastObject] == self.slicePage) return;
+	[self openSlice:nil];
+}
+
 - (void)refreshDesignCard {
+	PDDesignExport *e = [PDDesignExport shared];
+	self.designBar.hidden = !e.running;
+	if (e.running) {
+		self.designBar.progress = e.progress;
+		self.designInfo.text = [NSString stringWithFormat:@"Sending to slicer… %.0f%%", e.progress * 100];
+		return;
+	}
 	NSArray *names = [PDDesignPage savedDesignNames];
 	self.designInfo.text = [names count] ? [NSString stringWithFormat:@"%lu saved · last: %@", (unsigned long)[names count], [names objectAtIndex:0]]
 		: @"Shapes, holes and groups. Send to slicer.";

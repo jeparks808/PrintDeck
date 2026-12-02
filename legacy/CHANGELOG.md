@@ -7,6 +7,11 @@ Entries before the move to `legacy/` use the old paths from the repository root 
 is now `legacy/tools/make-profiles.py`).
 
 ## Unreleased
+- **Send to slicer and slicing carry on in the background.** Go back to the dashboard while a design is being
+  combined or a plate is being sliced or uploaded: the Design card and the Files card show small progress bars,
+  and the Slice page opens by itself when the model is ready and again when slicing ends. The Design page shows
+  Send to slicer's progress on a bar too (it had only a spinner).
+- `tools/install-test-models.sh` installs a small test design (a house of basic shapes) on the iPad.
 - **Resume after Pause works on COSMOS for prints sliced on the iPad.** COSMOS's `RESUME` reheats the nozzle to the
   temperature its `START_PRINT` macro saves, which the iPad's start G-code never set, so Resume reheated to 0° and
   stopped with "Extruder not hot enough to kick". The start G-code now saves the nozzle temperature for it. Re-slice

@@ -108,4 +108,20 @@
 // gets one closed mesh. Ungrouped holes cut nothing (group them with what they should cut) and are counted in
 // *looseHoles. Returns the path, or nil with *error set. Any thread.
 - (NSString *)exportSTL:(NSString **)error looseHoles:(int *)looseHoles;
+// The same, telling progress (0…1) on the thread it runs on while the shapes are combined.
+- (NSString *)exportSTL:(NSString **)error looseHoles:(int *)looseHoles progress:(void (^)(float fraction))progress;
+@end
+
+// Send to slicer, run in the background so it carries on when the Design page is closed. One at a time. Posts
+// PDDesignExportNotification on the main thread as it goes and when it ends; when it ends, `path` is the STL (or nil
+// with `error` set) until the next start. The dashboard shows its progress and opens the Slice page with the result.
+extern NSString *const PDDesignExportNotification;
+
+@interface PDDesignExport : NSObject
++ (PDDesignExport *)shared;
+@property (nonatomic, readonly) BOOL running;
+@property (nonatomic, readonly) float progress;            // 0…1 while running
+@property (nonatomic, readonly, copy) NSString *name;      // the design being sent
+@property (nonatomic, readonly, copy) NSString *path, *error;
+- (BOOL)start:(PDDesign *)design;                          // NO if one is already running
 @end

@@ -2,6 +2,8 @@
 #import "PDPrinter.h"
 #import "PDToolpath.h"
 #import "PDToolpathView.h"
+#import "PDSlicer.h"
+#import "PDViews.h"
 #import "PDUtil.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -13,6 +15,7 @@ NSString *const PDFilesSelectionNotification = @"PDFilesSelectionNotification";
 @property (nonatomic, strong) PDToolpathView *viewer;
 @property (nonatomic, strong) UILabel *nameLabel, *infoLabel, *msgLabel;
 @property (nonatomic, strong) UIButton *printButton, *retryButton, *inspectButton, *sliceButton;
+@property (nonatomic, strong) PDProgressBar *sliceBar;         // slicing or sending, while the Slice page is closed
 @property (nonatomic, copy) NSString *selectedPath;
 @property (nonatomic, strong) NSMutableDictionary *thumbs;     // file path -> 36 pt UIImage, or NSNull (none / loading)
 @property (nonatomic) int thumbLoads;                          // thumbnails being fetched (a few at a time)
@@ -74,13 +77,18 @@ NSString *const PDFilesSelectionNotification = @"PDFilesSelectionNotification";
 		_sliceButton = PDButton(@"Slice…", PD_ACCENT);
 		_sliceButton.titleLabel.font = PDBoldFont(13);
 		[_sliceButton addTarget:self action:@selector(slice) forControlEvents:UIControlEventTouchUpInside];
-		for (UIView *v in [NSArray arrayWithObjects:_nameLabel, _infoLabel, _msgLabel, _printButton, _retryButton, _inspectButton, _sliceButton, nil]) [self addSubview:v];
+		_sliceBar = [[PDProgressBar alloc] initWithFrame:CGRectZero];
+		_sliceBar.hidden = YES;
+		_sliceBar.userInteractionEnabled = NO;
+		for (UIView *v in [NSArray arrayWithObjects:_nameLabel, _infoLabel, _msgLabel, _printButton, _retryButton, _inspectButton, _sliceButton, _sliceBar, nil]) [self addSubview:v];
 
 		NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
 		[nc addObserver:self selector:@selector(filesChanged) name:PDPrinterFilesNotification object:[PDPrinter shared]];
 		[nc addObserver:self selector:@selector(update) name:PDToolpathNotification object:[self loader]];
 		[nc addObserver:self selector:@selector(selectionChanged) name:PDFilesSelectionNotification object:nil];
+		[nc addObserver:self selector:@selector(slicerChanged) name:PDSlicerNotification object:nil];
 		[self update];
+		[self slicerChanged];
 	}
 	return self;
 }
@@ -94,6 +102,21 @@ NSString *const PDFilesSelectionNotification = @"PDFilesSelectionNotification";
 
 - (void)inspect { if (self.openDetail) self.openDetail(); }
 - (void)slice { if (self.openSlice) self.openSlice(); }
+
+// Slicing or sending to the printer carries on with the Slice page closed: the Slice… button shows how far along
+// it is (tap it to go back), with a small bar under the list's title.
+- (void)slicerChanged {
+	PDSlicer *s = [PDSlicer shared];
+	BOOL slicing = s.state == PDSliceRunning, sending = s.uploadState == PDUploadRunning;
+	double p = slicing ? s.progress : sending ? s.uploadProgress : 0;
+	NSString *t = slicing ? [NSString stringWithFormat:@"Slicing %.0f%%", p * 100]
+		: sending ? [NSString stringWithFormat:@"Sending %.0f%%", p * 100] : @"Slice…";
+	[self.sliceButton setTitle:t forState:UIControlStateNormal];
+	self.sliceBar.hidden = !(slicing || sending);
+	self.sliceBar.color = sending ? PD_GREEN : PD_ACCENT;
+	self.sliceBar.progress = p;
+	if ((slicing || sending) != (self.sliceButton.frame.size.width > 80)) [self setNeedsLayout];
+}
 
 // Picked here or on the File page: follow it (row highlight, preview).
 - (void)selectionChanged {
@@ -416,8 +439,10 @@ static NSString *PDThumbCachePath(NSString *path, long long size) {
 	CGFloat y = c.origin.y + 22, h = CGRectGetMaxY(c) - y;
 	CGFloat lw = floor(c.size.width * 0.48);
 	self.table.frame = CGRectMake(c.origin.x - 6, y, lw + 6, h);
-	self.sliceButton.frame = CGRectMake(c.origin.x + lw - 70, c.origin.y - 6, 70, 26);
-	self.titleLabel.frame = CGRectMake(c.origin.x, c.origin.y, lw - 76, 16);
+	CGFloat sw = self.sliceBar.hidden ? 70 : 108;
+	self.sliceButton.frame = CGRectMake(c.origin.x + lw - sw, c.origin.y - 6, sw, 26);
+	self.titleLabel.frame = CGRectMake(c.origin.x, c.origin.y, lw - sw - 6, 16);
+	self.sliceBar.frame = CGRectMake(c.origin.x, c.origin.y + 18, lw - sw - 12, 4);
 	CGRect v = CGRectMake(c.origin.x + lw + 12, c.origin.y, c.size.width - lw - 12, c.size.height);
 	self.viewer.frame = v;
 	self.nameLabel.frame = CGRectMake(v.origin.x + 10, v.origin.y + 8, v.size.width - 90, 16);
