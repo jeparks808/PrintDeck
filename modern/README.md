@@ -68,3 +68,24 @@ xtool dev                                     # build, sign and install on the c
 The first install on a device needs **Developer Mode** turned on (Settings → Privacy & Security). With a free Apple
 account, the app has to be reinstalled every 7 days. With a paid Apple Developer Program membership it lasts a year,
 and `xtool dev` registers a new device with the team the first time it's plugged in.
+
+## Trying changes on the phone from Linux
+There's no iOS Simulator on Linux, so quick try-and-look happens on the real iPhone over USB:
+[`tools/phone/phone.sh`](../tools/phone/phone.sh) installs a debug build, starts and quits the app, opens pages, taps
+buttons and segments, steps steppers, types into text fields, scrolls, takes screenshots and reads the app's log.
+
+```bash
+tools/phone/phone.sh setup                       # once: pymobiledevice3 in a Python venv, developer disk image
+tools/phone/phone.sh install                     # build and install a debug build (about a minute)
+tools/phone/phone.sh launch                      # start (or restart) the app; `quit` closes it
+tools/phone/phone.sh open "printdeck://page?name=slice"
+tools/phone/phone.sh elements                    # what's on screen, with labels and frames
+tools/phone/phone.sh tap "Slice plate"           # or: tap X Y (points)
+tools/phone/phone.sh tap "Search shapes"; tools/phone/phone.sh type "cylinder"
+tools/phone/phone.sh shot screen.png
+```
+
+Taps, typing and pages go through `DevRemote` ([`Sources/PrintDeck/DevRemote.swift`](Sources/PrintDeck/DevRemote.swift)),
+a small control that only **debug** builds contain. It listens on the phone's loopback address (port 17990), so only a
+computer on USB can reach it; the script forwards it through usbmuxd. Drags, pinches and two-finger twists (the 3D
+views) aren't covered: check those by hand.
