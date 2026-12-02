@@ -43,7 +43,8 @@ brightened, and all are cached in `Library/Caches/PrintDeckThumbs`. See [3D tool
 - **Nozzle / bed / chamber**: a big reading, a large smooth graph with min/max/avg over the last minute, and
   quick temperature presets. The **Bed** page also has a **Bed mesh** button (see [Bed mesh](#bed-mesh)).
 - **Camera**: a large live feed, fps, pause. On COSMOS, **Touchscreen** puts the printer's own touchscreen, live and
-  pressable, beside it (see [Printer touchscreen](#printer-touchscreen-cosmos)).
+  pressable, beside it, and **Larger touchscreen** makes it fill the page with the camera in a corner (see
+  [Printer touchscreen](#printer-touchscreen-cosmos)).
 - **CANVAS** (`printdeck://page?name=canvas`): a big tile per slot (spool in its colour, type, brand, hex
   colour, nozzle range, "FEEDING THE NOZZLE" on the active one) plus connected / feeding / auto-refill / loaded
   tiles. Read-only: see [SDCP commands used](#sdcp-commands-used) for why slots are set on the printer's screen.
@@ -372,6 +373,11 @@ On COSMOS, the Camera page's **Touchscreen** button shows the printer's own touc
 its real size. It's live, and you can tap and drag on it as you would on the printer, so anything the printer's
 screen can do (its Tools, Network and Settings pages, the CANVAS screens, prompts) works from the iPad while you
 watch the camera.
+
+**Larger touchscreen** makes the touchscreen about twice as big, filling the page, with the live camera in a small
+window in one corner, like picture in picture on FaceTime. Drag the camera to move it to another corner; it starts
+bottom right, clear of Home and the emergency stop. **Side by side** switches back. PrintDeck remembers the layout
+and the corner.
 
 It needs a small service on the printer, which COSMOS doesn't ship:
 [tools/screen-mirror/printdeck-screen.py](../tools/screen-mirror/printdeck-screen.py) (Python standard library only,

@@ -40,8 +40,13 @@ static UILabel *PDPL(UIFont *f, UIColor *c, NSTextAlignment a) {
 // camera
 @property (nonatomic, strong) PDMJPEGView *camera;
 @property (nonatomic, strong) UILabel *fpsLabel, *camNote;
-@property (nonatomic, strong) UIButton *camToggle, *screenToggle;
+@property (nonatomic, strong) UIButton *camToggle, *screenToggle, *pipToggle;
 @property (nonatomic, assign) BOOL camOn, screenOn, mirrorLaidOut;
+// Larger touchscreen: the touchscreen fills the page and the camera sits in one of its corners, like FaceTime's
+// picture in picture. Drag the camera to move it to another corner (0 top left, 1 top right, 2 bottom left, 3 bottom right).
+@property (nonatomic, assign) BOOL pipOn, pipLaidOut;
+@property (nonatomic, assign) NSInteger pipCorner;
+@property (nonatomic, strong) UIPanGestureRecognizer *pipPan;
 @property (nonatomic, strong) PDScreenMirrorView *mirror;   // COSMOS: the printer's touchscreen, beside the camera
 // job
 @property (nonatomic, strong) UIImageView *thumb;
@@ -177,6 +182,8 @@ static UILabel *PDPL(UIFont *f, UIColor *c, NSTextAlignment a) {
 	if (self.speedSlider && CGRectContainsPoint(self.speedSlider.frame, p)) return NO;
 	if (self.viewer && CGRectContainsPoint(self.viewer.frame, p)) return NO;          // drag rotates the model
 	if (self.layerSlider && CGRectContainsPoint(CGRectInset(self.layerSlider.frame, -10, -10), p)) return NO;
+	if (self.mirror && !self.mirror.hidden && CGRectContainsPoint(self.mirror.frame, p)) return NO;  // swipes on the printer's screen
+	if (self.pipPan.enabled && CGRectContainsPoint(self.camera.frame, p)) return NO;                // dragging the camera
 	return YES;
 }
 
@@ -213,7 +220,16 @@ static UILabel *PDPL(UIFont *f, UIColor *c, NSTextAlignment a) {
 	self.mirror.layer.cornerRadius = 12;
 	self.mirror.hidden = YES;
 	self.screenOn = [[NSUserDefaults standardUserDefaults] boolForKey:@"PDCameraShowsScreen"];
-	for (UIView *v in [NSArray arrayWithObjects:self.camNote, self.camToggle, self.screenToggle, self.mirror, nil]) [self addSubview:v];
+	self.pipToggle = PDButton(@"Larger touchscreen", PD_ACCENT);
+	[self.pipToggle addTarget:self action:@selector(togglePiP) forControlEvents:UIControlEventTouchUpInside];
+	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+	self.pipOn = [d boolForKey:@"PDCameraScreenLarge"];
+	self.pipCorner = [d objectForKey:@"PDCameraPiPCorner"] ? MAX(0, MIN(3, [d integerForKey:@"PDCameraPiPCorner"])) : 3;  // bottom right: clear of Home and the emergency stop
+	self.pipPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragPiP:)];
+	self.pipPan.enabled = NO;
+	self.camera.userInteractionEnabled = YES;
+	[self.camera addGestureRecognizer:self.pipPan];
+	for (UIView *v in [NSArray arrayWithObjects:self.camNote, self.camToggle, self.screenToggle, self.pipToggle, self.mirror, nil]) [self addSubview:v];
 }
 
 // The 3D viewer with its overlays, layer slider and Follow/Reset button (job and file pages).
@@ -441,12 +457,16 @@ static UILabel *PDPL(UIFont *f, UIColor *c, NSTextAlignment a) {
 	self.screenToggle.hidden = !p.cosmos;   // the mirror service runs on COSMOS only
 	self.mirror.hidden = !screen;
 	self.mirror.host = screen && p.connected && [UIApplication sharedApplication].applicationState == UIApplicationStateActive ? p.host : nil;
+	BOOL pip = screen && self.pipOn;
+	self.pipToggle.hidden = !screen;
 	self.camNote.text = !p.connected ? @"Printer offline."
+		: pip ? @"The printer's touchscreen, live: tap and drag on it. Drag the camera to another corner."
 		: screen ? @"Right: the printer's own touchscreen, live. Tap and drag on it as you would on the printer."
 		: @"Live view of the print. The printer allows four viewers at once.";
 	[self.camToggle setTitle:self.camOn ? @"Pause camera" : @"Resume camera" forState:UIControlStateNormal];
 	[self.screenToggle setTitle:screen ? @"Hide touchscreen" : @"Touchscreen" forState:UIControlStateNormal];
-	if (screen != self.mirrorLaidOut) [self setNeedsLayout];
+	[self.pipToggle setTitle:self.pipOn ? @"Side by side" : @"Larger touchscreen" forState:UIControlStateNormal];
+	if (screen != self.mirrorLaidOut || pip != self.pipLaidOut) [self setNeedsLayout];
 }
 
 - (void)refreshJob {
@@ -756,6 +776,38 @@ static NSString *PDTempText(NSNumber *cur, NSNumber *target) {
 	[[NSUserDefaults standardUserDefaults] setBool:self.screenOn forKey:@"PDCameraShowsScreen"];
 	[self refreshCamera];
 	[self setNeedsLayout];
+}
+
+- (void)togglePiP {
+	self.pipOn = !self.pipOn;
+	[[NSUserDefaults standardUserDefaults] setBool:self.pipOn forKey:@"PDCameraScreenLarge"];
+	[self refreshCamera];
+	[UIView animateWithDuration:0.25 animations:^{ [self layoutIfNeeded]; }];
+}
+
+// Drag the small camera anywhere over the touchscreen; let go and it settles in the nearest corner.
+- (void)dragPiP:(UIPanGestureRecognizer *)g {
+	CGRect m = self.mirror.frame;
+	if (g.state == UIGestureRecognizerStateChanged) {
+		CGPoint t = [g translationInView:self];
+		CGRect f = CGRectOffset(self.camera.frame, t.x, t.y);
+		f.origin.x = MAX(CGRectGetMinX(m), MIN(CGRectGetMaxX(m) - f.size.width, f.origin.x));
+		f.origin.y = MAX(CGRectGetMinY(m), MIN(CGRectGetMaxY(m) - f.size.height, f.origin.y));
+		self.camera.frame = f;
+		[self placeFps];
+		[g setTranslation:CGPointZero inView:self];
+	} else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+		CGPoint c = self.camera.center;
+		self.pipCorner = (c.x > CGRectGetMidX(m) ? 1 : 0) + (c.y > CGRectGetMidY(m) ? 2 : 0);
+		[[NSUserDefaults standardUserDefaults] setInteger:self.pipCorner forKey:@"PDCameraPiPCorner"];
+		[self setNeedsLayout];
+		[UIView animateWithDuration:0.2 animations:^{ [self layoutIfNeeded]; }];
+	}
+}
+
+- (void)placeFps {
+	CGRect c = self.camera.frame;
+	self.fpsLabel.frame = CGRectMake(CGRectGetMaxX(c) - 110, CGRectGetMaxY(c) - 24, 100, 18);
 }
 
 - (void)pauseResume {
@@ -1130,10 +1182,29 @@ static NSString *const PDLaneColorHex[] = {@"1A1A1A", @"F2F2F2", @"8A8A8A", @"D3
 
 - (void)layoutCamera:(CGFloat)top {
 	CGFloat W = self.bounds.size.width, H = self.bounds.size.height, pad = 20;
-	BOOL screen = !self.mirror.hidden;
+	BOOL screen = !self.mirror.hidden, pip = screen && self.pipOn;
 	self.mirrorLaidOut = screen;
+	self.pipLaidOut = pip;
+	self.pipPan.enabled = pip;
+	self.camera.layer.borderWidth = pip ? 2 : 0;
+	self.camera.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.85].CGColor;
 	CGFloat cw = W - 2 * pad, ch = cw * 9 / 16, cx;
-	if (screen) {
+	if (pip) {
+		// the touchscreen as large as fits, at its own 480 x 272 shape, with the camera small in one of its corners
+		CGFloat mw = W - 2 * pad, mh = floor(mw * 272 / 480), room = H - top - 120;
+		if (mh > room) { mh = room; mw = floor(mh * 480 / 272); }
+		CGFloat mx = floor((W - mw) / 2), inset = 12;
+		CGRect m = CGRectMake(mx, top, mw, mh);
+		self.mirror.frame = m;
+		CGFloat pw = floor(mw * 0.28), ph = floor(pw * 9 / 16);
+		CGFloat px = (self.pipCorner & 1) ? CGRectGetMaxX(m) - inset - pw : mx + inset;
+		CGFloat py = (self.pipCorner & 2) ? CGRectGetMaxY(m) - inset - ph : top + inset;
+		self.camera.frame = CGRectMake(px, py, pw, ph);
+		[self placeFps];
+		[self bringSubviewToFront:self.camera];
+		[self bringSubviewToFront:self.fpsLabel];
+		cx = mx; cw = mw; ch = mh;
+	} else if (screen) {
 		// side by side: the camera and the 480 x 272 touchscreen, each half the width (about the touchscreen's real size)
 		CGFloat gap = 16, half = floor((W - 2 * pad - gap) / 2);
 		ch = floor(half * 272 / 480);
@@ -1148,10 +1219,11 @@ static NSString *const PDLaneColorHex[] = {@"1A1A1A", @"F2F2F2", @"8A8A8A", @"D3
 		self.camera.frame = CGRectMake(cx, top, cw, ch);
 		self.fpsLabel.frame = CGRectMake(cx + cw - 110, top + ch - 24, 100, 18);
 	}
-	BOOL two = !self.screenToggle.hidden;
-	self.camNote.frame = CGRectMake(cx, top + ch + 16, cw - (two ? 436 : 220), 44);
+	NSInteger buttons = 1 + !self.screenToggle.hidden + !self.pipToggle.hidden;
+	self.camNote.frame = CGRectMake(cx, top + ch + 16, cw - 216 * buttons - 4, 44);
 	self.camToggle.frame = CGRectMake(cx + cw - 200, top + ch + 16, 200, 52);
 	self.screenToggle.frame = CGRectMake(cx + cw - 416, top + ch + 16, 200, 52);
+	self.pipToggle.frame = CGRectMake(cx + cw - 632, top + ch + 16, 200, 52);
 }
 
 // Lays out the viewer block on the left; returns where the right column starts.
