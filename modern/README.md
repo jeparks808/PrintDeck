@@ -54,6 +54,10 @@ so far, not yet on the real printer.
   shapes (and *Change it* revises it). On the Slice page, the Check tab gives advice from rules and from Claude, applied
   with one tap. Claude is asked from the phone with your own API key (typed in AI settings and kept in the Keychain),
   or through the printer's AI relay (`tools/ai-relay`). No model runs on the phone or on your computer.
+- **Your slicer presets:** the user presets saved in ElegooSlicer and OrcaSlicer on the build computer join the app's
+  own presets once (marked "From ElegooSlicer"). Make them with
+  `python3 legacy/tools/import-user-presets.py --out modern/Sources/PrintDeck/Imported/ImportedPresets.plist` before
+  building; the file stays out of git (see `Sources/PrintDeck/Imported/README.md`).
 - **Slice copies:** the Copies tool puts up to 64 copies of the model on the plate, in rows with a gap you choose,
   moved, turned and scaled together; **Fill the plate** picks the most that fit.
 - **Slice extras:** speeds follow the layer height (capped to the hotend's flow), smart tree-style supports (beta),

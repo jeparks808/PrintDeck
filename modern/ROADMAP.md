@@ -141,6 +141,9 @@ printer's AI relay (port 8092) when it is running. Nothing runs a local model on
 - [x] D5. 3D preview while an SDCP printer is busy: wait and retry.
 - [x] D6. Smaller gaps found on a second pass through legacy: file pictures from the G-code header (brightened when
       dark), motor driver status on SDCP, and `printdeck://slice?model=&copies=&set=&go=1`.
+- [x] D7. Last legacy pieces: your own ElegooSlicer / OrcaSlicer presets imported once ("From ElegooSlicer", made with
+      `legacy/tools/import-user-presets.py`, kept out of git), the file list following the printer (a quiet check
+      every 10 s), and the speed presets' notes (50 % · quiet …).
 
 ## Beyond the iPad app
 - Upload STL files (G-code upload is in batch 2), and the share sheet.

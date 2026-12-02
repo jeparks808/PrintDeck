@@ -32,6 +32,8 @@ final class PrinterStore {
     private(set) var history: [TempSample] = []
     private(set) var files: [PrintFile] = []
     private(set) var filesLoading = false
+    @ObservationIgnored private var filesFetching = false
+    @ObservationIgnored private var lastFilesRefresh = Date.distantPast
     private(set) var cameraStream: URL?
     private(set) var cameraSnapshot: URL?
     /// Slicer details of files we've asked about (the running job's, and files opened in the list).
@@ -312,6 +314,11 @@ final class PrinterStore {
                 wasLeveling = leveling
             }
             if !s.filename.isEmpty { loadMetadata(s.filename) }
+            // Follow the printer's file list (files added, deleted or renamed in Mainsail, on its screen, in another
+            // app), as the iPad app does: a quiet look every 10 s.
+            if !filesFetching, Date().timeIntervalSince(lastFilesRefresh) > 10 {
+                Task { await self.refreshFiles(quietly: true) }
+            }
         } catch {
             // Klippy restarting makes the object query fail while Moonraker still answers: keep trying quietly.
             if connected { connected = false }
@@ -362,11 +369,12 @@ final class PrinterStore {
 
     // MARK: Files
 
-    func refreshFiles() async {
-        guard let client else { return }
-        filesLoading = true
-        defer { filesLoading = false }
-        if let f = try? await client.files() { files = f }
+    func refreshFiles(quietly: Bool = false) async {
+        guard let client, !(quietly && filesLoading) else { return }
+        filesLoading = !quietly || filesLoading
+        filesFetching = true
+        defer { filesLoading = false; filesFetching = false; lastFilesRefresh = Date() }
+        if let f = try? await client.files(), f != files { files = f }
         if snapshot?.state.isActive != true { ThumbnailLoader.shared.retryMissing() }   // Elegoo's 500s while busy
     }
 

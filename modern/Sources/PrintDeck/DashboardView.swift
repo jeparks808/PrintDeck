@@ -529,7 +529,14 @@ struct ControlsCard: View {
                 HStack(spacing: 6) {
                     ForEach(speeds, id: \.1) { name, pct in
                         let current = Int(((s?.speedFactor ?? 1) * 100).rounded()) == pct
-                        Button(name) { store.setSpeed(pct) }
+                        Button { store.setSpeed(pct) } label: {
+                            VStack(spacing: 0) {
+                                Text(name)
+                                // As the iPad's speed page: the percentage and what it's for.
+                                Text("\(pct)% · \(["quiet", "normal", "fast", "max"][speeds.firstIndex { $0.1 == pct } ?? 0])")
+                                    .font(.system(size: 9)).foregroundStyle(.secondary)
+                            }
+                        }
                             .font(.caption)
                             .buttonStyle(.bordered)
                             .tint(current ? .orange : .gray)

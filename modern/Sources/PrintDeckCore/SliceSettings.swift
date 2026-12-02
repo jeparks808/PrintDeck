@@ -426,8 +426,47 @@ public enum SliceProfiles {
         SliceSettings.apply(v)
     }
 
+    /// Where ImportedPresets.plist is, if the build has one (the app sets this).
+    nonisolated(unsafe) public static var importedURL: URL?
+    nonisolated(unsafe) private static var imported = false
+
+    /// The user presets from ElegooSlicer / OrcaSlicer on the build computer (legacy/tools/import-user-presets.py)
+    /// join the user presets once: each is added the first time a build carries it, unless one of that name exists;
+    /// deleting one keeps it deleted. As the iPad app does.
+    static func importBundledPresets() {
+        guard !imported else { return }
+        imported = true
+        guard let u = importedURL else { return }
+        importPresets(from: u, into: ud)
+    }
+
+    /// Adds the presets in an ImportedPresets.plist to the user presets in `ud`; returns how many were added.
+    @discardableResult
+    public static func importPresets(from u: URL, into ud: UserDefaults) -> Int {
+        guard let d = NSDictionary(contentsOf: u) as? [String: Any],
+              let incoming = d["presets"] as? [Profile], !incoming.isEmpty else { return 0 }
+        var done = ud.array(forKey: "PDSliceImported") as? [String] ?? []
+        var all = ud.array(forKey: presetsKey) as? [Profile] ?? []
+        var added = 0
+        for p in incoming {
+            guard let name = p["name"] as? String, !name.isEmpty, let editor = p["editor"] as? String else { continue }
+            let ident = "\(p["from"] as? String ?? "")|\(editor)|\(name)"
+            if done.contains(ident) { continue }
+            done.append(ident)
+            if all.contains(where: { $0["name"] as? String == name && ($0["editor"] as? String ?? "process") == editor }) { continue }
+            var m = p
+            m["date"] = Date()
+            all.append(m)
+            added += 1
+        }
+        ud.set(done, forKey: "PDSliceImported")
+        if added > 0 { ud.set(all, forKey: presetsKey) }
+        return added
+    }
+
     static var allUserPresets: [Profile] {
-        (ud.array(forKey: presetsKey) as? [Profile] ?? []).sorted {
+        importBundledPresets()
+        return (ud.array(forKey: presetsKey) as? [Profile] ?? []).sorted {
             ($0["name"] as? String ?? "").localizedCaseInsensitiveCompare($1["name"] as? String ?? "") == .orderedAscending
         }
     }

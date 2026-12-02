@@ -35,7 +35,8 @@ let package = Package(
         // The SwiftUI app (iOS). Its files are wrapped in `#if canImport(SwiftUI)` so the package still builds on Linux.
         // HandyModels: calibration and test prints for the Design page's Models… (from legacy/Resources).
         // StockProfiles.plist: ElegooSlicer's Centauri Carbon printer / process / filament profiles for Slice.
-        .target(name: "PrintDeck", dependencies: ["PrintDeckCore"], resources: [.copy("HandyModels"), .copy("StockProfiles.plist")]),
+        // Imported: the builder's own ElegooSlicer / OrcaSlicer presets, when made (see Imported/README.md).
+        .target(name: "PrintDeck", dependencies: ["PrintDeckCore"], resources: [.copy("HandyModels"), .copy("StockProfiles.plist"), .copy("Imported")]),
         .executableTarget(name: "pdcli", dependencies: ["PrintDeckCore"]),
         .testTarget(
             name: "PrintDeckCoreTests",

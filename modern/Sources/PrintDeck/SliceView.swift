@@ -512,8 +512,11 @@ private struct PresetMenu: View {
         if !mine.isEmpty {
             Section("My presets") {
                 ForEach(mine.indices, id: \.self) { i in
-                    Button(mine[i]["name"] as? String ?? "") {
+                    Button {
                         s.edit { SliceProfiles.applyUserPreset(mine[i]); if editor == "filament" { FilamentSlots.syncActiveFromSettings() } }
+                    } label: {
+                        Text(mine[i]["name"] as? String ?? "")
+                        if let from = mine[i]["from"] as? String { Text("From \(from)") }   // imported from the computer's slicer
                     }
                 }
             }
@@ -574,7 +577,10 @@ private struct SlotRow: View {
             let printer = SliceProfiles.currentPrinter?["name"] as? String
             ForEach(SliceProfiles.userPresets("filament").indices, id: \.self) { i in
                 let p = SliceProfiles.userPresets("filament")[i]
-                Button(p["name"] as? String ?? "") { s.edit { FilamentSlots.assign(p, user: true, to: index) } }
+                Button { s.edit { FilamentSlots.assign(p, user: true, to: index) } } label: {
+                    Text(p["name"] as? String ?? "")
+                    if let from = p["from"] as? String { Text("From \(from)") }
+                }
             }
             ForEach(SliceProfiles.filaments(for: printer).indices, id: \.self) { i in
                 let p = SliceProfiles.filaments(for: printer)[i]

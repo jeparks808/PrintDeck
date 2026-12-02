@@ -148,3 +148,22 @@ import Testing
     r.restore(m.placement)
     #expect(r.copies == m.copies && r.gap == m.gap)
 }
+
+@Test func importsSlicerPresetsOnce() throws {
+    let ud = try #require(UserDefaults(suiteName: "PrintDeckImportTest"))
+    ud.removePersistentDomain(forName: "PrintDeckImportTest")
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("pd-imported-\(UUID().uuidString).plist")
+    let presets: [[String: Any]] = [
+        ["name": "Fast PLA", "editor": "filament", "from": "ElegooSlicer", "printers": ["Elegoo Centauri Carbon 0.4 nozzle"],
+         "printer": "Elegoo Centauri Carbon 0.4 nozzle", "settings": ["nozzleTemp": 225.0]],
+        ["name": "Ironing", "editor": "process", "from": "OrcaSlicer", "printers": ["Elegoo Centauri Carbon 0.4 nozzle"],
+         "printer": "Elegoo Centauri Carbon 0.4 nozzle", "settings": ["ironing": 1.0]]]
+    try PropertyListSerialization.data(fromPropertyList: ["presets": presets], format: .xml, options: 0).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    #expect(SliceProfiles.importPresets(from: url, into: ud) == 2)
+    #expect((ud.array(forKey: "PDSlicePresets") ?? []).count == 2)
+    // Not again, and one the user deleted stays deleted.
+    #expect(SliceProfiles.importPresets(from: url, into: ud) == 0)
+    ud.set([], forKey: "PDSlicePresets")
+    #expect(SliceProfiles.importPresets(from: url, into: ud) == 0)
+}
