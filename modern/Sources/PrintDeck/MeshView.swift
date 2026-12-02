@@ -138,7 +138,11 @@ struct MeshView: View {
                                             ? "Elegoo's firmware keeps its mesh in its config files but can't send it over the network. Run the mesh helper on the printer, or paste a mesh."
                                             : "The printer has no mesh loaded. Run a bed mesh calibration on the printer first."))
                     .padding(.top, 60)
-                if store.kind == .sdcp { MeshSourceCard().padding() }
+                if store.kind == .sdcp {
+                    MeshSourceCard().padding()
+                    Button("Show a demo mesh", systemImage: "eye") { store.showDemoMesh() }
+                        .buttonStyle(.bordered)
+                }
             }
         }
         .background(Color(white: 0.06))

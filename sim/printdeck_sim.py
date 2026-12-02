@@ -170,7 +170,9 @@ def handle(msg):
     elif cmd == 260:   # one file's details (the reply doesn't name the file)
         f = next((x for x in FILES if x["name"] == data.get("Url")), None)
         out.append(response(260, {"Ack": 0, "FileInfo": {"EstTime": f["secs"], "EstWeight": round(f["FileSize"] / 400000, 2),
-                    "Thumbnail": f"http://{PUBLIC}:{THUMB_PORT}/thumb/file.png", "ColorMapping": []}} if f else {"Ack": 1}))
+                    # Like the printer: a picture only for files it has printed (uploads have none yet: 404).
+                    "Thumbnail": f"http://{PUBLIC}:{THUMB_PORT}/" + ("thumbnail/new.png" if "data" in f else "thumb/file.png"),
+                    "ColorMapping": []}} if f else {"Ack": 1}))
     elif cmd == 320: out.append(response(320, {"Ack": 0, "HistoryData": [h["TaskId"] for h in PR.history]}))
     elif cmd == 321:
         ids = data.get("Id") or []

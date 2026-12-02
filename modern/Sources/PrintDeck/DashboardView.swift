@@ -308,7 +308,7 @@ struct JobCard: View {
         Card(title: s?.state.isActive == true ? "Current job" : "Job") {
             if let s, !s.filename.isEmpty {
                 HStack(alignment: .top, spacing: 12) {
-                    Thumbnail(url: store.thumbnailURL(for: s.filename))
+                    Thumbnail(url: store.thumbnailURL(for: s.filename), fallback: store.pictureFallback(for: s.filename), key: store.pictureKey(s.filename))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(PrintFile(path: s.filename, modified: .now, size: 0).displayName)
                             .font(.headline).lineLimit(2)
@@ -388,20 +388,6 @@ struct JobCard: View {
         case .cancelled: return "Cancelled after \(formatDuration(s.printDuration))"
         default: return s.state.label
         }
-    }
-}
-
-struct Thumbnail: View {
-    let url: URL?
-    var size: CGFloat = 64
-    var body: some View {
-        AsyncImage(url: url) { img in
-            img.resizable().scaledToFit()
-        } placeholder: {
-            Image(systemName: "cube").font(.title2).foregroundStyle(.tertiary)
-        }
-        .frame(width: size, height: size)
-        .background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

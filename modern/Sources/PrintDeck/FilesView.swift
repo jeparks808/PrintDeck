@@ -27,7 +27,7 @@ struct FilesView: View {
             ForEach(files) { f in
                 NavigationLink(value: f) {
                   HStack(spacing: 12) {
-                    Thumbnail(url: store.thumbnailURL(for: f.path), size: 48)
+                    Thumbnail(url: store.thumbnailURL(for: f.path), fallback: store.pictureFallback(for: f.path), key: store.pictureKey(f.path), size: 48)
                         .task { store.loadMetadata(f.path) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(f.displayName).lineLimit(2)
@@ -123,7 +123,7 @@ struct FileDetailView: View {
             Section {
                 HStack {
                     Spacer()
-                    Thumbnail(url: store.thumbnailURL(for: file.path), size: 200)
+                    Thumbnail(url: store.thumbnailURL(for: file.path), fallback: store.pictureFallback(for: file.path), key: store.pictureKey(file.path), size: 200)
                     Spacer()
                 }
                 .listRowBackground(Color.clear)

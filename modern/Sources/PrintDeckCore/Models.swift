@@ -79,6 +79,9 @@ public struct PrinterSnapshot: Sendable, Equatable {
     public var zOffset: Double?
     /// Whether any stepper motor is powered; `nil` when the printer doesn't say.
     public var motorsOn: Bool?
+    /// Motor drivers reporting a fault ("X", "Y", "Z"); empty when all are fine, `nil` when the printer doesn't say
+    /// (Elegoo's firmware reports them in its attributes, `DevicesStatus.{X,Y,Z}MotorStatus`, 1 = OK).
+    public var motorFaults: [String]?
     /// How far the printer has read the job's file, in bytes (Klipper's `virtual_sdcard.file_position`).
     public var filePosition: Int = 0
 

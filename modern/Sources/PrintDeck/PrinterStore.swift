@@ -234,6 +234,7 @@ final class PrinterStore {
     func clearCache() {
         URLCache.shared.removeAllCachedResponses()
         ToolpathCache.clear()
+        ThumbnailLoader.shared.clear()
     }
 
     func forget() {
@@ -349,6 +350,7 @@ final class PrinterStore {
         filesLoading = true
         defer { filesLoading = false }
         if let f = try? await client.files() { files = f }
+        if snapshot?.state.isActive != true { ThumbnailLoader.shared.retryMissing() }   // Elegoo's 500s while busy
     }
 
     /// Lifetime print time: the firmware's earlier count plus Klipper's total; `nil` until either is known. On Elegoo's
@@ -426,15 +428,32 @@ final class PrinterStore {
         do {
             if let m = try await client.bedMesh() {
                 bedMesh = m
-                meshOrigin = kind == .sdcp ? "From the mesh helper, " + Date().formatted(date: .abbreviated, time: .shortened) : nil
+                meshError = nil
+                if kind == .sdcp {   // kept, for when the helper can't be reached
+                    let when = Date().formatted(date: .abbreviated, time: .shortened)
+                    meshOrigin = "From the mesh helper, " + when
+                    UserDefaults.standard.set(BedMeshText.json(m), forKey: "PDLastMesh")
+                    UserDefaults.standard.set(when, forKey: "PDLastMeshDate")
+                } else { meshOrigin = nil }
                 return
             }
             meshError = nil
         } catch { meshError = error.localizedDescription }
-        if kind == .sdcp, let p = pastedMesh {
+        guard kind == .sdcp else { return }
+        // As the iPad app: the helper, else a pasted mesh, else the last one fetched.
+        if let p = pastedMesh {
             bedMesh = p
             meshOrigin = "Pasted " + (UserDefaults.standard.string(forKey: "PDPastedMeshDate") ?? "")
+        } else if let last = UserDefaults.standard.string(forKey: "PDLastMesh").flatMap(BedMeshText.parse) {
+            bedMesh = last
+            meshOrigin = "Last fetched " + (UserDefaults.standard.string(forKey: "PDLastMeshDate") ?? "")
         }
+    }
+
+    /// A made-up mesh, to see how the page works.
+    func showDemoMesh() {
+        bedMesh = BedMeshText.demo
+        meshOrigin = "Demo mesh (not your printer's)"
     }
     /// Why the mesh helper couldn't be read (Elegoo firmware).
     private(set) var meshError: String?
@@ -465,6 +484,20 @@ final class PrinterStore {
         if rel.hasPrefix("http") { return client.imageURL(rel) }
         let folder = (path as NSString).deletingLastPathComponent
         return client.fileURL(folder.isEmpty ? rel : folder + "/" + rel)
+    }
+
+    /// The G-code file itself, once its details are in: its header has the slicer's picture, for when the printer
+    /// has none (Elegoo's firmware only keeps pictures of files it has printed).
+    func pictureFallback(for path: String) -> URL? {
+        guard let client, metadata[path] != nil else { return nil }
+        return client.fileURL(path)
+    }
+
+    /// Names a file's picture in the phone's cache: the printer, the file and its size (a re-upload replaces it).
+    func pictureKey(_ path: String) -> String? {
+        guard let host = client?.host else { return nil }
+        let size = files.first { $0.path == path }?.size ?? 0
+        return "\(host)|\(path)|\(size)|\(metadata[path]?.thumbnails.last ?? "-")"
     }
 
     /// Seconds left for the running job, or nil when there's nothing to estimate.

@@ -258,7 +258,19 @@ public actor SDCPClient: PrinterClient {
         let code = J.int(J.dict(st, "PrintInfo"), "Status") ?? 0
         // CANVAS slots: when one is plugged in or out, else every 5th poll (every 2nd while a job runs).
         if canvas == nil || polls % (code == 0 ? 5 : 2) == 0 { post(324) }
-        return Self.snapshot(status: st, canvas: canvas, lastTask: lastTask)
+        // The attributes (motor drivers) only come when asked: every 6th poll, as the iPad app does.
+        if polls % 6 == 0 { post(1) }
+        var p = Self.snapshot(status: st, canvas: canvas, lastTask: lastTask)
+        p.motorFaults = attributes.flatMap(Self.motorFaults)
+        return p
+    }
+
+    /// Axes whose motor driver isn't OK, from the attributes; nil when they don't say.
+    public static func motorFaults(_ attributes: [String: Any]) -> [String]? {
+        guard let d = J.dict(attributes, "DevicesStatus") else { return nil }
+        let axes = ["X", "Y", "Z"].filter { d["\($0)MotorStatus"] != nil }
+        guard !axes.isEmpty else { return nil }
+        return axes.filter { J.int(d, "\($0)MotorStatus") != 1 }
     }
 
     /// The printer's name and firmware (from the attributes), once connected.
@@ -575,8 +587,8 @@ public actor SDCPClient: PrinterClient {
 }
 
 /// MD5, for the SDCP upload's `S-File-MD5` (CryptoKit isn't on Linux, where this is tested).
-enum MD5 {
-    static func hex(_ data: Data) -> String {
+public enum MD5 {
+    public static func hex(_ data: Data) -> String {
         let s: [UInt32] = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
                            5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
                            4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,

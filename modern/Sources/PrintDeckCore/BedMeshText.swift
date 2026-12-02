@@ -106,4 +106,25 @@ public enum BedMeshText {
                        minX: value(text, "min_x")?.first ?? 0, minY: value(text, "min_y")?.first ?? 0,
                        maxX: value(text, "max_x")?.first ?? Double(w - 1), maxY: value(text, "max_y")?.first ?? Double(grid.count - 1))
     }
+
+    /// A mesh as meshbridge JSON (what `parse` reads back), for keeping the last one on the phone.
+    public static func json(_ m: BedMesh) -> String {
+        let o: [String: Any] = ["nx": m.probed.first?.count ?? 0, "ny": m.probed.count, "min": [m.minX, m.minY],
+                                "max": [m.maxX, m.maxY], "z": m.probed, "profile": m.profile]
+        return (try? JSONSerialization.data(withJSONObject: o)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    /// A made-up mesh (a gentle saddle with one high corner) for seeing how the page works without a printer's mesh.
+    public static let demo: BedMesh = {
+        let n = 9
+        let z = (0..<n).map { gy in (0..<n).map { gx -> Double in
+            let u = Double(gx) / Double(n - 1) * 2 - 1, v = Double(gy) / Double(n - 1) * 2 - 1
+            return (0.06 * (u * u - v * v) + 0.05 * max(0, u + v - 1)).rounded(toPlaces: 4)
+        } }
+        return BedMesh(profile: "demo", probed: z, mesh: [], minX: 20, minY: 20, maxX: 236, maxY: 236)
+    }()
+}
+
+private extension Double {
+    func rounded(toPlaces p: Int) -> Double { let f = pow(10, Double(p)); return (self * f).rounded() / f }
 }

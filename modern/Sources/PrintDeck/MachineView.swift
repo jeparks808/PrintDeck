@@ -33,8 +33,13 @@ struct MachineView: View {
                         StatusTile(name: "Part fan", value: pct(s?.partFan), hot: (s?.partFan ?? 0) > 0)
                         StatusTile(name: "Aux fan", value: pct(s?.auxFan), hot: (s?.auxFan ?? 0) > 0)
                         StatusTile(name: "Case fan", value: pct(s?.caseFan), hot: (s?.caseFan ?? 0) > 0)
-                        StatusTile(name: store.kind == .sdcp ? "Motors" : "Motors", value: s?.motorsOn == true ? "Powered" : s?.motorsOn == false ? "Off" : "–",
-                                   hot: s?.motorsOn == true)
+                        if let faults = s?.motorFaults {   // Elegoo's firmware: the drivers' own check
+                            StatusTile(name: "Motors", value: faults.isEmpty ? "X Y Z OK" : faults.joined(separator: " ") + " fault",
+                                       hot: !faults.isEmpty)
+                        } else {
+                            StatusTile(name: "Motors", value: s?.motorsOn == true ? "Powered" : s?.motorsOn == false ? "Off" : "–",
+                                       hot: s?.motorsOn == true)
+                        }
                         StatusTile(name: "Z offset", value: s?.zOffset.map { String(format: "%.3f", abs($0) < 0.0005 ? 0 : $0) } ?? "–")
                         StatusTile(name: "Speed", value: "\(Int(((s?.speedFactor ?? 1) * 100).rounded()))%")
                     }
