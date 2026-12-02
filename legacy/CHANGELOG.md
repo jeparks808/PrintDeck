@@ -7,6 +7,13 @@ Entries before the move to `legacy/` use the old paths from the repository root 
 is now `legacy/tools/make-profiles.py`).
 
 ## Unreleased
+- **Resume after Pause works on COSMOS for prints sliced on the iPad.** COSMOS's `RESUME` reheats the nozzle to the
+  temperature its `START_PRINT` macro saves, which the iPad's start G-code never set, so Resume reheated to 0° and
+  stopped with "Extruder not hot enough to kick". The start G-code now saves the nozzle temperature for it. Re-slice
+  files made with an earlier build.
+- **Tested on the real printer on COSMOS:** temperatures, fans, print speed, Move / Home (homing, jogging, Z offset,
+  preheat, cool down, motors off), the light, printing, live layer progress, and Pause / Resume / Stop. The README's
+  testing notes list them.
 - **Prints sliced on the iPad home the printer on COSMOS.** The start G-code wrote `G28 ;home`, and COSMOS's homing
   macro reads the comment as the axes to home, so it homed none of them. The heaters warmed up, then the print ended
   with "Must home axis first". The start G-code now has a plain `G28`. Re-slice files made with an earlier build.

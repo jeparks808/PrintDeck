@@ -1066,7 +1066,9 @@ static int PDum(double mm) { return (int)lround(mm * 1000.0); }
 	[start appendFormat:@"M140 S%d\nG90\nM83\nG28\n%@", bed, cosmos ? @"" : @"M729 ;clean nozzle\n"];
 	if (cosmos && pr.caseLedName) [start appendFormat:@"SET_LED LED=%@ WHITE=1\n", pr.caseLedName];
 	if (bed > 0) [start appendFormat:@"M190 S%d\n", bed];
-	if (cosmos) [start appendFormat:@"M109 S%d\n", nozzle];
+	// COSMOS's RESUME reheats the nozzle to _global_var.target_extruder, which its own START_PRINT macro sets and this
+	// start G-code doesn't call: left at 0, Resume after Pause fails with "Extruder not hot enough to kick".
+	if (cosmos) [start appendFormat:@"M109 S%d\nSET_GCODE_VARIABLE MACRO=_global_var VARIABLE=target_extruder VALUE=%d\n", nozzle, nozzle];
 	else {   // load the model's CANVAS slot (ElegooSlicer: M6211 A1 L200 T[initial extruder] …, then T<n>)
 		int tool = [PDFilamentSlots activeSlot];
 		[start appendFormat:@"M109 S%d\nM6211 A1 L200 T%d Q%d R%d S%d\nT%d\n", nozzle, tool, nozzle, nozzle, nozzle, tool];
