@@ -47,6 +47,7 @@ struct DashboardView: View {
                     if store.snapshot?.lanes.isEmpty == false { CanvasCard() }
                     ControlsCard()
                     if store.objects.hasBedMesh { MeshCard() }
+                    DesignCard()
                 }
                 .padding()
             }
@@ -66,6 +67,7 @@ struct DashboardView: View {
                         if sizeClass != .regular {
                             NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
                         }
+                        NavigationLink(value: Route.design) { Label("Design", systemImage: "cube.transparent") }
                         Toggle(isOn: $cameraOn) { Label("Camera", systemImage: "video") }
                         Toggle(isOn: $keepAwake) { Label("Keep screen awake", systemImage: "sun.max") }
                         Button("Reconnect", systemImage: "arrow.clockwise") { store.reconnect() }
@@ -88,6 +90,7 @@ struct DashboardView: View {
                 case .history: HistoryView()
                 case .toolpath(let path, let live): ToolpathView(path: path, live: live)
                 case .canvas: CanvasView()
+                case .design: DesignView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -119,6 +122,7 @@ enum Route: Hashable {
     case history
     case toolpath(path: String, live: Bool)
     case canvas
+    case design
 }
 
 /// The full-screen version of a job event, as the iPad app shows it.

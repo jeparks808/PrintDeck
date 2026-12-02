@@ -15,11 +15,15 @@ let package = Package(
         .executable(name: "pdcli", targets: ["pdcli"]),
     ],
     targets: [
+        // The Design page's geometry: shapes, library parts and CSG, in C, shared with the iPad app
+        // (copied from legacy/Sources/Design; keep them in step).
+        .target(name: "PDGeometry", cSettings: [.unsafeFlags(["-O2"])]),
         // Printer communication and models: no UI, builds and tests on Linux.
         // Always optimised: the G-code parser is ~8x faster, which matters for 100 MB+ files even in debug builds.
-        .target(name: "PrintDeckCore", swiftSettings: [.unsafeFlags(["-O"])]),
+        .target(name: "PrintDeckCore", dependencies: ["PDGeometry"], swiftSettings: [.unsafeFlags(["-O"])]),
         // The SwiftUI app (iOS). Its files are wrapped in `#if canImport(SwiftUI)` so the package still builds on Linux.
-        .target(name: "PrintDeck", dependencies: ["PrintDeckCore"]),
+        // HandyModels: calibration and test prints for the Design page's Models… (from legacy/Resources).
+        .target(name: "PrintDeck", dependencies: ["PrintDeckCore"], resources: [.copy("HandyModels")]),
         .executableTarget(name: "pdcli", dependencies: ["PrintDeckCore"]),
         .testTarget(
             name: "PrintDeckCoreTests",

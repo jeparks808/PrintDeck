@@ -53,9 +53,38 @@ final class PrinterStore {
     /// The dashboard's navigation stack, so links (`printdeck://…`) can open pages.
     var navPath = NavigationPath()
 
-    /// Opens a `printdeck://` link: page?name=camera|screen|move|files|history|mesh|temperatures|canvas,
-    /// file?path=<file>, toolpath?path=<file>[&live=1].
+    /// The Design page's document and tools, made on first use and kept while the app runs (so a group or a
+    /// Send to slicer carries on while you look at other pages).
+    @ObservationIgnored private var designModel: DesignModel?
+    var design: DesignModel {
+        if let d = designModel { return d }
+        let d = DesignModel()
+        designModel = d
+        return d
+    }
+    /// A model file opened in PrintDeck from another app, for the Design page to bring in.
+    var pendingModel: URL?
+    /// A design to open (printdeck://design?name=…).
+    var pendingDesign: String?
+
+    /// Opens a `printdeck://` link: page?name=camera|screen|move|files|history|mesh|temperatures|canvas|design,
+    /// design[?name=<design>], file?path=<file>, toolpath?path=<file>[&live=1]; or an STL / OBJ file (to Design).
     func open(_ url: URL) {
+        if url.isFileURL {   // an STL or OBJ shared to PrintDeck ("Open in", the share sheet, Files)
+            guard ["stl", "obj"].contains(url.pathExtension.lowercased()) else { return }
+            // Keep a copy in Documents/PrintDeck: the one we were handed may be temporary.
+            let access = url.startAccessingSecurityScopedResource()
+            let dest = DesignFiles.root.appendingPathComponent(url.lastPathComponent)
+            if dest.standardizedFileURL != url.standardizedFileURL {
+                try? FileManager.default.removeItem(at: dest)
+                try? FileManager.default.copyItem(at: url, to: dest)
+            }
+            if access { url.stopAccessingSecurityScopedResource() }
+            pendingModel = FileManager.default.fileExists(atPath: dest.path) ? dest : url
+            navPath = NavigationPath()
+            navPath.append(Route.design)
+            return
+        }
         guard url.scheme == "printdeck" else { return }
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func arg(_ k: String) -> String? { q.first { $0.name == k }?.value }
@@ -71,9 +100,13 @@ final class PrinterStore {
             case "mesh": .bedMesh
             case "temperatures", "temps": .temperatures
             case "canvas": .canvas
+            case "design": .design
             default: nil
             }
         case "mesh": route = .bedMesh
+        case "design":
+            pendingDesign = arg("name")
+            route = .design
         case "toolpath":
             if let p = arg("path") { route = .toolpath(path: p, live: arg("live") == "1") }
         case "file":

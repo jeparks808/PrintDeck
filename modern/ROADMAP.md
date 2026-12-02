@@ -50,25 +50,26 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] A12. `printdeck://` links (page, design, slice, mesh) for shortcuts and testing.
 
 ### B. Design (CAD) page
-- [ ] B1. Workplane: the 256 mm plate with a 10 mm grid; tap to select, drag to slide (snapped), orbit, pan, pinch,
+- [x] B1. Workplane: the 256 mm plate with a 10 mm grid; tap to select, drag to slide (snapped), orbit, pan, pinch,
       double-tap to fit; Select more.
-- [ ] B2. Shapes: box, cylinder, sphere, half sphere, cone, pyramid, roof, wedge, tube, torus, box hole and
+- [x] B2. Shapes: box, cylinder, sphere, half sphere, cone, pyramid, roof, wedge, tube, torus, box hole and
       cylinder hole.
-- [ ] B3. Shape options: fillets / chamfers (box, cylinder, tube), sides, frustum top, smoothness; remade in mm on
+- [x] B3. Shape options: fillets / chamfers (box, cylinder, tube), sides, frustum top, smoothness; remade in mm on
       resize.
-- [ ] B4. Library parts: bolt, nut, threaded hole, screw hole, rounded hole, rounded box, round cylinder, gear;
+- [x] B4. Library parts: bolt, nut, threaded hole, screw hole, rounded hole, rounded box, round cylinder, gear;
       Edit part… on a placed part.
-- [ ] B5. Inspector: solid / hole, colour, size, position, lift, turn in steps, duplicate, delete, mirror, drop to
+- [x] B5. Inspector: solid / hole, colour, size, position, lift, turn in steps, duplicate, delete, mirror, drop to
       plate, typed values.
-- [ ] B6. Move XYZ arrows with a ruler, Rotate rings with the protractor and snapping, Scale handles with %
+- [x] B6. Move XYZ arrows with a ruler, Rotate rings with the protractor and snapping, Scale handles with %
       boxes and Uniform, Reset rotation, rotation readout.
-- [ ] B7. Align, Space evenly, Arrange in a grid; Pick shapes… list.
-- [ ] B8. Group / Ungroup with holes cut (CSG, in the background with progress), results saved with the design.
-- [ ] B9. Designs: autosave, New / Open / Duplicate / Rename / Delete, undo / redo (40 steps). Same `.pddesign`
+- [x] B7. Align, Space evenly, Arrange in a grid; Pick shapes… list.
+- [x] B8. Group / Ungroup with holes cut (CSG, in the background with progress), results saved with the design.
+- [x] B9. Designs: autosave, New / Open / Duplicate / Rename / Delete, undo / redo (40 steps). Same `.pddesign`
       format as the iPad, so designs move between the apps.
-- [ ] B10. Models…: import STL / OBJ (Files app, share sheet, a link), handy models, saved parts; Save part….
-- [ ] B11. Send to slicer (the solids' union as an STL, with progress, carrying on in the background).
-- [ ] B12. Test - house design built in.
+- [x] B10. Models…: import STL / OBJ (Files app, share sheet, a link), handy models, saved parts; Save part….
+- [x] B11. Send to slicer (the solids' union as an STL, with progress, carrying on in the background). Until the
+      Slice page (C) lands, it offers the STL to share / open in another slicer.
+- [x] B12. Test - house design built in.
 
 ### C. Slice page (on the phone)
 - [ ] C1. Slicing engine on iOS: CuraEngine 15.04 (with PrintDeck's patch) linked into the app as a library,
