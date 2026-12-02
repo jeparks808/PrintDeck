@@ -309,9 +309,14 @@ public struct MoonrakerClient: Sendable {
 
     // MARK: Commands
 
-    public func pause() async throws { _ = try await call("POST", "/printer/print/pause") }
-    public func resume() async throws { _ = try await call("POST", "/printer/print/resume") }
-    public func cancel() async throws { _ = try await call("POST", "/printer/print/cancel") }
+    /// Moonraker answers pause, resume and cancel only once the printer's macro has finished. On COSMOS, RESUME reheats
+    /// the nozzle from 140° and CANCEL_PRINT cleans the nozzle first, so the usual 8 s would report a timeout for a
+    /// command that worked. Three minutes covers heating the nozzle and the bed from cold.
+    static let printActionTimeout: TimeInterval = 180
+
+    public func pause() async throws { _ = try await call("POST", "/printer/print/pause", timeout: Self.printActionTimeout) }
+    public func resume() async throws { _ = try await call("POST", "/printer/print/resume", timeout: Self.printActionTimeout) }
+    public func cancel() async throws { _ = try await call("POST", "/printer/print/cancel", timeout: Self.printActionTimeout) }
 
     public func startPrint(_ path: String) async throws {
         _ = try await call("POST", "/printer/print/start", [URLQueryItem(name: "filename", value: path)])
