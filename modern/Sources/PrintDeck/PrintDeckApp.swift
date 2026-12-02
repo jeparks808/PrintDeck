@@ -33,8 +33,8 @@ struct PrintDeckApp: App {
             }
         }
         .onChange(of: phase) { _, p in
-            // Poll only while the app is on screen.
-            if p == .active { store.start() } else { store.stop() }
+            // Poll only while the app is on screen, or while failure detection keeps it running for a print.
+            if p == .active { store.start() } else if !store.failureWatch.keepsRunning { store.stop() }
         }
     }
 }

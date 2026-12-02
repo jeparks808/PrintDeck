@@ -23,12 +23,17 @@ struct DashboardView: View {
                     JobEventBanner(event: e) { store.jobEvent = nil }
                         .padding(.horizontal)
                 }
+                if let a = store.failureWatch.alert {
+                    FailureBanner(alert: a)
+                        .padding(.horizontal)
+                }
                 LazyVGrid(columns: columns, spacing: 14) {
                     Card {
                         NavigationLink(value: Route.camera) {
                             // The whole picture is the button: tap anywhere on it to open the Camera page.
                             CameraView(url: store.cameraStream).clipShape(RoundedRectangle(cornerRadius: 10))
                                 .allowsHitTesting(false)
+                                .overlay(alignment: .bottomLeading) { FailureWatchBadge() }
                                 .overlay(alignment: .topTrailing) {
                                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                                         .font(.body.weight(.semibold))
@@ -69,6 +74,7 @@ struct DashboardView: View {
                         }
                         NavigationLink(value: Route.design) { Label("Design", systemImage: "cube.transparent") }
                         NavigationLink(value: Route.slice) { Label("Slice", systemImage: "square.3.layers.3d") }
+                        NavigationLink(value: Route.failureWatch) { Label("Failure detection", systemImage: "eye") }
                         Toggle(isOn: $cameraOn) { Label("Camera", systemImage: "video") }
                         Toggle(isOn: $keepAwake) { Label("Keep screen awake", systemImage: "sun.max") }
                         Button("Reconnect", systemImage: "arrow.clockwise") { store.reconnect() }
@@ -93,6 +99,7 @@ struct DashboardView: View {
                 case .canvas: CanvasView()
                 case .design: DesignView()
                 case .slice: SliceView()
+                case .failureWatch: FailureWatchView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -126,6 +133,7 @@ enum Route: Hashable {
     case canvas
     case design
     case slice
+    case failureWatch
 }
 
 /// The full-screen version of a job event, as the iPad app shows it.

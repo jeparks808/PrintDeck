@@ -30,6 +30,7 @@ PrintDeck is two separate apps in one repository. They share a name, the printer
 | **Slicer on the device** | yes (CuraEngine 15.04 with ElegooSlicer / Orca presets) | yes, the same engine and presets, with a 3D plate, copies and AI checks |
 | **3D Design page** | yes | yes, with Tinkercad-style tools and Describe it (Claude) |
 | **Printer touchscreen** (COSMOS) | yes, on the Camera page | yes |
+| **Failure detection** | no | yes: [Obico](https://github.com/TheSpaghettiDetective/obico-server/tree/release/ml_api)'s model watches the camera on the phone, also in the background; it warns, and can pause |
 | **Downloads** | `.deb` files on the [Releases](https://github.com/jeparks808/PrintDeck/releases) page | none yet: build it yourself |
 | **Changes** | [legacy/CHANGELOG.md](legacy/CHANGELOG.md) | the commit history of `modern/` |
 
@@ -54,7 +55,8 @@ TCP 4567, so anyone on the Wi-Fi can take over the printer until you change the 
 ## License
 PrintDeck is free software under the **GNU Affero General Public License v3.0**; see [LICENSE](LICENSE). That covers
 both apps, `sim/`, `tools/` and `legacy/meshbridge/`. CuraEngine (`legacy/engine/CuraEngine`) is also AGPL-3.0,
-from Ultimaker. The bundled handy models and slicer profiles keep their own authors' terms (see
+from Ultimaker. Failure detection by [Obico](https://github.com/TheSpaghettiDetective/obico-server/tree/release/ml_api):
+the modern app downloads Obico's model (AGPL-3.0) on first use; it isn't stored in this repository. The bundled handy models and slicer profiles keep their own authors' terms (see
 [legacy/README.md](legacy/README.md#credits)).
 
 ## Contributors

@@ -146,6 +146,13 @@ printer's AI relay (port 8092) when it is running. Nothing runs a local model on
       every 10 s), and the speed presets' notes (50 % · quiet …).
 
 ## Beyond the iPad app
+- [x] Failure detection: Obico's open model (YOLOv2, 202 MB, downloaded once and checksum-checked) run on the phone's
+      GPU with Metal; a camera picture every 10 s while printing, scored by Obico's published rules; a warning banner,
+      sound and notification, and optional pause when it's sure. Tested on the phone against the simulator
+      (`--camera-image`) and on the printer's own camera; not yet during a real failed print.
+- [x] Failure detection in the background: the app stays running during a watched print (background audio), with
+      the model on the CPU (Accelerate), since iOS refuses GPU work from background apps. Tested on the phone: it
+      paused a simulated failure and notified while Settings was in front.
 - Upload STL files (G-code upload is in batch 2), and the share sheet.
 - Notifications while the app is closed (would need a small push service on the printer, or Live Activities).
 - Home screen and Lock Screen widgets with the job's progress.

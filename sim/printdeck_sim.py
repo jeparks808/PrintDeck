@@ -3,7 +3,8 @@
 
 Serves the same three things the real printer does, on 127.0.0.1:
   BASE      websocket  /websocket   SDCP JSON (status, attributes, files, history, print control, 403 edits)
-  BASE+1    MJPEG      /video       a drawn camera view of the part growing (only after Cmd 386 Enable:1, like the real printer)
+  BASE+1    MJPEG      /video       a drawn camera view of the part growing, or --camera-image (only after Cmd 386 Enable:1,
+                                    like the real printer)
   BASE+2    HTTP       /thumb/...   job thumbnails (the real printer serves these on port 80)
   BASE+2    HTTP       /mesh        a synthetic bed mesh in PrintDeck's JSON format (stands in for the mesh helper)
   BASE+2    HTTP       /local/...   synthetic G-code for each file (the real printer shares /local/ on port 80)
@@ -15,7 +16,7 @@ Scenarios (--scenario):
   idle       nothing printing; start one from Files
 Time runs --speed times faster than real time (default 30). Standard library + Pillow only.
 """
-import argparse, asyncio, base64, hashlib, io, json, math, struct, time, uuid
+import argparse, asyncio, base64, hashlib, io, json, math, os, struct, time, uuid
 from PIL import Image, ImageDraw
 
 P = argparse.ArgumentParser()
@@ -24,6 +25,8 @@ P.add_argument("--scenario", default="printing", choices=["printing", "finish", 
 P.add_argument("--speed", type=float, default=30.0)
 P.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 to reach it from a phone on the Wi-Fi)")
 P.add_argument("--discovery-port", type=int, default=0, help="also answer SDCP discovery (\"M99999\") on this UDP port (the real printer: 3000)")
+P.add_argument("--camera-image", help="show this picture as the camera instead of the drawn view; it's read again when the file "
+               "changes, so copying another picture over it mid-print tests PrintDeck's failure detection")
 P.add_argument("--gcode-dir", help="serve real G-code files with the same base names from here instead of the synthetic ones")
 A = P.parse_args()
 WS_PORT, VIDEO_PORT, THUMB_PORT = A.base, A.base + 1, A.base + 2
@@ -284,8 +287,19 @@ class Discovery(asyncio.DatagramProtocol):
         self.t.sendto(json.dumps(reply).encode(), addr)
 
 # --- camera + thumbnails --------------------------------------------------------------------------------------
+_camera_file = [None, b""]   # (mtime, JPEG) of --camera-image
+
 def frame():
     PR.step()
+    if A.camera_image:
+        try:
+            m = os.path.getmtime(A.camera_image)
+            if m != _camera_file[0]:
+                b = io.BytesIO(); Image.open(A.camera_image).convert("RGB").save(b, "JPEG", quality=85)
+                _camera_file[:] = [m, b.getvalue()]
+        except (OSError, ValueError):
+            pass
+        if _camera_file[1]: return _camera_file[1]
     im = Image.new("RGB", (640, 360), (38, 32, 28)); d = ImageDraw.Draw(im)
     d.rectangle([0, 300, 640, 360], fill=(60, 60, 66))                       # bed
     for x in range(0, 640, 40): d.line([x, 300, x - 30, 360], fill=(70, 70, 78))
