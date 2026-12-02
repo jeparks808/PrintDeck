@@ -468,8 +468,25 @@ print** (command 128 with all five fields: confirmed on 22 and 23 Nov 2026, when
 started from PrintDeck printed; see [Slice](#slice)), **pause/resume/stop** of a running print, and the print
 options (auto bed levelling, time-lapse, starting from a CANVAS slot other than 1). These were all on OpenCentauri
 firmware.
-Temperatures, fans, speed, moves/homing/preheat and the live layer progress in the 3D view were exercised against
-the simulator only, since they would move the real printer. They use the same payloads as Elegoo's web UI.
+
+On SDCP (stock and OpenCentauri firmware), temperatures, fans, speed, moves/homing/preheat and the live layer
+progress in the 3D view were exercised against the simulator only, since they would move the real printer. They use
+the same payloads as Elegoo's web UI.
+
+**Tested on the real printer on COSMOS (1 Dec 2026)**, by driving the app on the iPad 1 and checking each command
+on the printer: nozzle and bed targets (presets and **Off**), the part, aux and chamber fan sliders, the four print
+speed modes and the custom speed slider, **Home all** and Home X / Y / Z, jogging all three axes both ways, the
+Z offset ±0.02 buttons, **Preheat PLA**, **Preheat PETG**, **Cool down**, **Motors off**, the light (it also switches
+the camera LED when COSMOS's `sync_camera_led_to_chamber_led` is on), slicing on the iPad and **Print**, the live
+layer progress in the 3D view, **Pause**, **Resume** and **Stop**.
+- **Resume after Pause on files sliced on the iPad** needed a fix, now in. COSMOS's `RESUME` reheats the nozzle to
+  the temperature that its `START_PRINT` macro saves, and the iPad's start G-code doesn't call `START_PRINT`, so it
+  reheated to 0° and stopped with "Extruder not hot enough to kick". The start G-code now saves the nozzle
+  temperature itself (`SET_GCODE_VARIABLE MACRO=_global_var VARIABLE=target_extruder VALUE=<nozzle>`). Retested on
+  the real printer: paused at layer 6, and Resume reheated from 140° to 215°, primed, and printed on. Files sliced
+  on the iPad before this fix still need the temperature set by hand before resuming, or slicing again.
+- The **Custom…** temperature entry opens and sends the same command as the presets, but typing a value into it
+  wasn't checked on the real printer.
 
 ## Code layout
 ```
