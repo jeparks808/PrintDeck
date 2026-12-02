@@ -127,30 +127,52 @@ func formatDuration(_ s: Double) -> String {
 
 // MARK: - Prepare
 
+/// The plate tools, as in OrcaSlicer's left toolbar.
+enum PlateTool: String, CaseIterable, Identifiable {
+    case move = "Move", rotate = "Rotate", scale = "Scale", lay = "Lay on face"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .move: "arrow.up.and.down.and.arrow.left.and.right"
+        case .rotate: "arrow.triangle.2.circlepath"
+        case .scale: "arrow.up.left.and.arrow.down.right"
+        case .lay: "square.bottomhalf.filled"
+        }
+    }
+}
+
 private struct SlicePrepare: View {
     @Environment(PrinterStore.self) private var store
     @State private var picking = false
     @State private var editor: String?
     @State private var flushing = false
     @State private var presetName = ""
+    @AppStorage("PDSlicePlateTool") private var tool: PlateTool = .move
+    @AppStorage("PDSliceScaleLock") private var lock = true
+    @State private var command: PlateCommand?
+    @State private var commandId = 0
+    @State private var number: NumberEntry?
+    @State private var numberText = ""
 
     var body: some View {
         let s = store.slice
         let _ = s.revision
-        List {
-            Section("Model") {
-                if let m = s.model { ModelRow(model: m, image: s.preview) }
-                Button("Choose model…", systemImage: "cube") { picking = true }
+        VStack(spacing: 0) {
+            plate(s).frame(maxHeight: .infinity).layoutPriority(1)
+            List {
+                if let m = s.model { Section { toolPanel(m) } header: { Text(tool.rawValue) } }
+                Section("Model") {
+                    if let m = s.model { ModelRow(model: m, image: s.preview) }
+                    Button("Choose model…", systemImage: "cube") { picking = true }
+                }
+                Section {
+                    presetRow("printer", "Printer", "printer")
+                    presetRow("filament", "Filament", "drop.fill")
+                    presetRow("process", "Process", "slider.horizontal.3")
+                } header: { Text("Presets") } footer: { Text(SliceProfiles.summary) }
+                slotsSection
             }
-            if let m = s.model {
-                Section("Placement") { placement(m) }
-            }
-            Section {
-                presetRow("printer", "Printer", "printer")
-                presetRow("filament", "Filament", "drop.fill")
-                presetRow("process", "Process", "slider.horizontal.3")
-            } header: { Text("Presets") } footer: { Text(SliceProfiles.summary) }
-            slotsSection
+            .frame(maxHeight: .infinity)
         }
         .sheet(isPresented: $picking) { ModelPicker() }
         .sheet(item: Binding(get: { editor.map(EditorID.init) }, set: { editor = $0?.id })) { e in
@@ -166,40 +188,214 @@ private struct SlicePrepare: View {
             }
             Button("Cancel", role: .cancel) { presetName = "" }
         } message: { Text("Saves the current settings under a name of your own, on this iPhone.") }
+        .alert(number?.title ?? "", isPresented: Binding(get: { number != nil }, set: { if !$0 { number = nil } })) {
+            TextField("", text: $numberText).keyboardType(.decimalPad)
+            Button("Set") { if let n = number, let v = Float(numberText.replacingOccurrences(of: ",", with: ".")) { setNumber(n, v) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(number?.unit ?? "") }
     }
 
-    @ViewBuilder private func placement(_ m: SliceModel) -> some View {
+    // MARK: Plate
+
+    private func plate(_ s: SliceStore) -> some View {
+        ZStack {
+            SlicePlate(model: s.model, color: SliceSettings.string("filamentColor"), layMode: tool == .lay, command: command,
+                       onMove: { x, y, done in s.place(live: !done) { $0.x = x; $0.y = y; if done { $0.keepOnPlate() } } },
+                       onTwist: { a, done in s.place(live: !done) { $0.rotZ = a.rounded() } },
+                       onFace: { n in s.place { $0.layFlat(localNormal: n); $0.keepOnPlate() } })
+            // Orca's toolbar down the left.
+            VStack(spacing: 6) {
+                ForEach(PlateTool.allCases) { t in
+                    Button { tool = t } label: {
+                        Image(systemName: t.icon).frame(width: 36, height: 36)
+                            .background(tool == t ? Color.accentColor.opacity(0.55) : Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .accessibilityLabel(t.rawValue)
+                }
+                Divider().frame(width: 30).overlay(Color.white.opacity(0.3))
+                Button { s.autoOrient() } label: {
+                    Group { if s.orienting { ProgressView() } else { Image(systemName: "wand.and.stars") } }
+                        .frame(width: 36, height: 36).background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .accessibilityLabel("Auto-orient")
+                Button { s.place { $0.x = bedSize / 2; $0.y = bedSize / 2 } } label: {
+                    Image(systemName: "dot.squareshape.split.2x2").frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .accessibilityLabel("Centre on the plate")
+                Button { s.resetPlacement() } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .accessibilityLabel("Reset placement")
+                .disabled(s.model?.isAsLoaded ?? true)
+            }
+            .foregroundStyle(.white)
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // Name and size, top right; views below it.
+            VStack(alignment: .trailing, spacing: 6) {
+                if let m = s.model {
+                    let z = m.size
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(m.name).font(.caption.weight(.semibold)).lineLimit(1)
+                        Text(String(format: "%.1f × %.1f × %.1f mm", z.x, z.y, z.z)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .padding(6).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                }
+                Menu {
+                    Button("Home", systemImage: "house") { send(.home) }
+                    Button("Fit the model", systemImage: "viewfinder") { send(.fit) }
+                    Button("From the top", systemImage: "square.dashed") { send(.top) }
+                    Button("From the front", systemImage: "rectangle") { send(.front) }
+                    Button("From the side", systemImage: "rectangle.portrait") { send(.side) }
+                } label: {
+                    Image(systemName: "eye").frame(width: 36, height: 36).background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .foregroundStyle(.white)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            VStack(spacing: 4) {
+                if let m = s.model, !m.fits {
+                    Label(m.size.z > bedSize || m.size.x > bedSize || m.size.y > bedSize ? "Too big for the plate: scale it down" : "Off the edge of the plate",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white).padding(6)
+                        .background(Color.red.opacity(0.8), in: Capsule())
+                }
+                Text(hint).font(.caption2).foregroundStyle(.white.opacity(0.8)).padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.black.opacity(0.45), in: Capsule())
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+
+    private var hint: String {
+        tool == .lay ? "Tap a face to put it down on the plate"
+            : "Drag the model to move it · twist with two fingers to turn it · drag elsewhere to look around"
+    }
+
+    private func send(_ k: PlateCommand.Kind) { commandId += 1; command = PlateCommand(kind: k, id: commandId) }
+
+    // MARK: Tool panel
+
+    @ViewBuilder private func toolPanel(_ m: SliceModel) -> some View {
         let s = store.slice
-        HStack {
-            Button { s.place { $0.rotZ += 90 } } label: { Label("Turn", systemImage: "rotate.right") }
-            Spacer()
-            Button { s.place { $0.quarterX += 1 } } label: { Label("Tip forward", systemImage: "arrow.turn.right.down") }
-            Spacer()
-            Button { s.place { $0.quarterY += 1 } } label: { Label("Tip sideways", systemImage: "arrow.turn.down.right") }
+        switch tool {
+        case .move:
+            HStack {
+                numberButton("X", String(format: "%.1f", m.x), .x)
+                numberButton("Y", String(format: "%.1f", m.y), .y)
+                Spacer()
+                Button("Centre") { s.place { $0.x = bedSize / 2; $0.y = bedSize / 2 } }.buttonStyle(.bordered)
+            }
+            HStack(spacing: 6) {
+                ForEach([("←", -10, 0), ("→", 10, 0), ("↓", 0, -10), ("↑", 0, 10)], id: \.0) { t in
+                    Button(t.0) { s.place { $0.x += Float(t.1); $0.y += Float(t.2); $0.keepOnPlate() } }
+                        .buttonStyle(.bordered).frame(maxWidth: .infinity)
+                }
+            }
+            Text("Moves 10 mm; X and Y are the centre of the footprint on the 256 mm plate.").font(.caption).foregroundStyle(.secondary)
+        case .rotate:
+            HStack {
+                numberButton("Turn", "\(Int(m.rotZ.rounded()))°", .turn)
+                Spacer()
+                Button { s.place { $0.rotZ -= 15 } } label: { Image(systemName: "rotate.left") }.buttonStyle(.bordered)
+                Button { s.place { $0.rotZ += 15 } } label: { Image(systemName: "rotate.right") }.buttonStyle(.bordered)
+                Button("90°") { s.place { $0.rotZ += 90 } }.buttonStyle(.bordered)
+            }
+            HStack {
+                Text("Tip").foregroundStyle(.secondary)
+                Spacer()
+                Button("Forward") { s.place { $0.rotate(axis: 0, degrees: 90); $0.keepOnPlate() } }.buttonStyle(.bordered)
+                Button("Back") { s.place { $0.rotate(axis: 0, degrees: -90); $0.keepOnPlate() } }.buttonStyle(.bordered)
+                Button("Sideways") { s.place { $0.rotate(axis: 1, degrees: 90); $0.keepOnPlate() } }.buttonStyle(.bordered)
+            }
+            HStack {
+                Text("Lean 45°").foregroundStyle(.secondary)
+                Spacer()
+                Button("X") { s.place { $0.rotate(axis: 0, degrees: 45); $0.keepOnPlate() } }.buttonStyle(.bordered)
+                Button("Y") { s.place { $0.rotate(axis: 1, degrees: 45); $0.keepOnPlate() } }.buttonStyle(.bordered)
+                Button("Auto-orient", systemImage: "wand.and.stars") { s.autoOrient() }.buttonStyle(.bordered).disabled(s.orienting)
+            }
+        case .scale:
+            let z = m.size
+            HStack {
+                numberButton("Scale", "\(Int((m.scale * 100).rounded())) %", .scale)
+                Spacer()
+                Button("−") { s.place { $0.scale = max(0.01, $0.scale - 0.1); $0.keepOnPlate() } }.buttonStyle(.bordered)
+                Button("+") { s.place { $0.scale += 0.1; $0.keepOnPlate() } }.buttonStyle(.bordered)
+                Button("100 %") { s.place { $0.scale = 1; $0.stretch = SIMD3(1, 1, 1); $0.keepOnPlate() } }.buttonStyle(.bordered)
+            }
+            HStack {
+                numberButton("W", String(format: "%.1f", z.x), .size(0))
+                numberButton("D", String(format: "%.1f", z.y), .size(1))
+                numberButton("H", String(format: "%.1f", z.z), .size(2))
+                Spacer()
+                Toggle(isOn: $lock) { Image(systemName: lock ? "lock.fill" : "lock.open") }.toggleStyle(.button).buttonStyle(.bordered)
+                    .accessibilityLabel("Keep proportions")
+            }
+            Button("Fit to the plate") {
+                s.place { let k = min(bedSize * 0.95 / max(z.x, z.y), bedSize * 0.98 / z.z); $0.scale *= k; $0.x = bedSize / 2; $0.y = bedSize / 2 }
+            }
+            .disabled(z.x <= 0)
+            Text(lock ? "Sizes keep the model's proportions. Unlock to stretch one side." : "Each size stretches only that side.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .lay:
+            Text("Tap a flat face of the model on the plate above; it turns so that face is down. The turn about Z is kept.")
+                .font(.callout).foregroundStyle(.secondary)
+            Button("Auto-orient (fewest overhangs)", systemImage: "wand.and.stars") { s.autoOrient() }.disabled(s.orienting)
         }
-        .buttonStyle(.borderless)
-        .labelStyle(.titleAndIcon)
-        .font(.subheadline)
-        HStack {
-            Text("Scale")
-            Spacer()
-            Text("\(Int((m.scale * 100).rounded())) %").monospacedDigit()
-            Stepper("", value: Binding(get: { Double(m.scale * 100) },
-                                       set: { v in s.place { $0.scale = Float(v / 100) } }),
-                    in: 1...10000, step: 5)
-                .labelsHidden()
-        }
-        HStack {
-            Text("Rotation")
-            Spacer()
-            Text("\(Int(m.rotZ.rounded()))°").monospacedDigit()
-            Stepper("", value: Binding(get: { Double(m.rotZ) }, set: { v in s.place { $0.rotZ = Float(v) } }), step: 15)
-                .labelsHidden()
-        }
-        Button("Reset placement", systemImage: "arrow.counterclockwise") { s.resetPlacement() }
-            .disabled(m.quarterX == 0 && m.quarterY == 0 && m.rotZ == 0 && m.scale == 1)
     }
 
+    private func numberButton(_ label: String, _ value: String, _ n: NumberEntry) -> some View {
+        Button { numberText = value.filter { "0123456789.-".contains($0) }; number = n } label: {
+            HStack(spacing: 4) {
+                Text(label).foregroundStyle(.secondary)
+                Text(value).monospacedDigit().foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(Color(white: 0.2), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func setNumber(_ n: NumberEntry, _ v: Float) {
+        let s = store.slice
+        switch n {
+        case .x: s.place { $0.x = v; $0.keepOnPlate() }
+        case .y: s.place { $0.y = v; $0.keepOnPlate() }
+        case .turn: s.place { $0.rotZ = v }
+        case .scale: s.place { $0.scale = max(0.01, v / 100); $0.keepOnPlate() }
+        case .size(let a):
+            guard v > 0, let m = s.model else { return }
+            let cur = m.size[a]
+            guard cur > 0 else { return }
+            let k = v / cur
+            s.place {
+                if lock { $0.scale *= k } else { $0.stretch[a] *= k }
+                $0.keepOnPlate()
+            }
+        }
+    }
+}
+
+enum NumberEntry: Hashable {
+    case x, y, turn, scale, size(Int)
+    var title: String {
+        switch self {
+        case .x: "X (centre)"
+        case .y: "Y (centre)"
+        case .turn: "Turn about Z"
+        case .scale: "Scale"
+        case .size(let a): ["Width", "Depth", "Height"][a]
+        }
+    }
+    var unit: String { switch self { case .turn: "degrees"; case .scale: "%"; default: "mm" } }
+}
+
+extension SlicePrepare {
     private func presetRow(_ e: String, _ title: String, _ icon: String) -> some View {
         let s = store.slice
         let edited = SliceProfiles.isEdited(e)
@@ -578,6 +774,7 @@ private struct SlicePreview: View {
     @Environment(PrinterStore.self) private var store
     @AppStorage("PDToolpathColoring") private var coloring: ToolpathColoring = .filament
     @State private var layer: Double = 0
+    @State private var within: Double = 1
     @State private var reset = 0
 
     var body: some View {
@@ -585,34 +782,62 @@ private struct SlicePreview: View {
         ZStack {
             Color(white: 0.08)
             if let tp = s.toolpath, tp.layerCount > 0 {
+                let n = shown(tp)
                 VStack(spacing: 0) {
-                    ZStack(alignment: .topTrailing) {
+                    ZStack {
                         ToolpathScene(toolpath: tp, coloring: coloring, ranges: ranges(tp), resetToken: reset)
-                        Menu {
+                        // Legend and colouring, top left (as in OrcaSlicer).
+                        VStack(alignment: .leading, spacing: 4) {
                             Picker("Colour by", selection: $coloring) {
                                 ForEach(ToolpathColoring.allCases) { Text($0.rawValue).tag($0) }
                             }
-                            Button("Reset view", systemImage: "arrow.counterclockwise") { reset += 1 }
-                        } label: {
-                            Image(systemName: "paintpalette").padding(10).background(.ultraThinMaterial, in: Circle())
+                            .pickerStyle(.menu).tint(.white)
+                            if coloring == .lineType {
+                                ForEach(tp.lineTypesPresent, id: \.rawValue) { t in
+                                    HStack(spacing: 6) {
+                                        RoundedRectangle(cornerRadius: 2).fill(Color(red: Double(t.rgb.0), green: Double(t.rgb.1), blue: Double(t.rgb.2)))
+                                            .frame(width: 12, height: 8)
+                                        Text(t.name).font(.caption2)
+                                    }
+                                }
+                            }
+                            Button("Reset view", systemImage: "arrow.counterclockwise") { reset += 1 }.font(.caption)
+                            if s.isStale {
+                                Label("Settings changed since this slice", systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption2.weight(.semibold)).foregroundStyle(.yellow)
+                            }
                         }
-                        .padding(10)
-                        if s.isStale {
-                            Label("Settings changed since this slice", systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.yellow)
-                                .padding(8).background(.ultraThinMaterial, in: Capsule())
-                                .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(8).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        // Layer slider down the right edge.
+                        VStack(spacing: 6) {
+                            Text("\(n)\n\(String(format: "%.2f", tp.layerZ[n - 1]))").font(.caption2.monospacedDigit().weight(.semibold))
+                                .multilineTextAlignment(.center).padding(4).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                            Button { layer = Double(min(tp.layerCount, n + 1)); within = 1 } label: { Image(systemName: "chevron.up") }
+                                .buttonStyle(.bordered).controlSize(.small)
+                            GeometryReader { g in
+                                Slider(value: Binding(get: { Double(n) }, set: { layer = $0.rounded(); within = 1 }),
+                                       in: 1...Double(max(2, tp.layerCount)))
+                                    .frame(width: g.size.height)
+                                    .rotationEffect(.degrees(-90))
+                                    .frame(width: g.size.width, height: g.size.height)
+                            }
+                            .frame(width: 36)
+                            Button { layer = Double(max(1, n - 1)); within = 1 } label: { Image(systemName: "chevron.down") }
+                                .buttonStyle(.bordered).controlSize(.small)
                         }
+                        .padding(.vertical, 10).padding(.trailing, 6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     }
-                    let n = shown(tp)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Layer \(n) of \(tp.layerCount) · Z \(String(format: "%.2f", tp.layerZ[n - 1])) mm")
-                            .font(.subheadline.monospacedDigit())
-                        Slider(value: Binding(get: { Double(n) }, set: { layer = $0 }), in: 1...Double(max(2, tp.layerCount)), step: 1)
+                    // Moves within the layer, along the bottom.
+                    HStack {
+                        Text("Layer \(n) of \(tp.layerCount)").font(.caption.monospacedDigit())
+                        Slider(value: $within, in: 0...1)
                     }
-                    .padding(.horizontal).padding(.top, 8)
+                    .padding(.horizontal).padding(.vertical, 6)
                 }
-                .onChange(of: tp.layerCount, initial: true) { _, c in layer = Double(c) }
+                .onChange(of: tp.layerCount, initial: true) { _, c in layer = Double(c); within = 1 }
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "square.3.layers.3d").font(.system(size: 40)).foregroundStyle(.secondary)
@@ -626,7 +851,9 @@ private struct SlicePreview: View {
 
     private func ranges(_ tp: Toolpath) -> ToolpathRanges {
         let n = shown(tp)
-        return ToolpathRanges(printedEnd: tp.layerStart[n - 1], highlightEnd: tp.layerStart[n], nozzleAt: nil)
+        let a = tp.layerStart[n - 1], b = tp.layerStart[n]
+        let end = a + Int((Double(b - a) * within).rounded())
+        return ToolpathRanges(printedEnd: a, highlightEnd: end, nozzleAt: within < 1 ? max(a, end - 1) : nil)
     }
 }
 

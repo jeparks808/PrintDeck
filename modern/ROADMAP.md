@@ -85,6 +85,12 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] C8. Print plate / Upload only, ElegooSlicer-style file name, header and 144 × 144 thumbnail; slicing carries
       on in the background with progress on the dashboard.
 
+- [x] C9. The plate in 3D, as in the iPad app and OrcaSlicer: drag the model to move it, twist to turn it, Orca's
+      toolbar (Move, Rotate, Scale, Lay on face, Auto-orient, Centre, Reset) with exact X / Y, turn, tips and 45° leans,
+      scale % or W / D / H in mm (locked or stretched), fit to the plate; red when off the plate; views (top, front,
+      side, fit). Preview gets Orca's vertical layer slider with ▲▼, a slider through the moves of a layer, and a legend.
+- [ ] C10. More than one model on the plate (arrange, copies).
+
 ### E. Design page: Tinkercad ideas (from the user's Tinkercad screenshots)
 - [x] E1. Select tool does everything by hand: white corner handles size the footprint, black edge handles stretch
       one side, the top handle sets the height (opposite side stays, snapped), the cone lifts it (shadow on the
