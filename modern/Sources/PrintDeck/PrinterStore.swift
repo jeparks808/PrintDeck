@@ -31,12 +31,15 @@ final class PrinterStore {
     private(set) var cameraSnapshot: URL?
     /// Slicer details of files we've asked about (the running job's, and files opened in the list).
     private(set) var metadata: [String: FileMetadata] = [:]
+    /// The printer's active bed mesh; read when the mesh card or page appears, not polled.
+    private(set) var bedMesh: BedMesh?
+    private(set) var meshLoading = false
     /// The last command's failure, shown as an alert.
     var actionError: String?
     private(set) var actionRunning = false
 
     /// How long the graphs reach back.
-    let historySpan: TimeInterval = 10 * 60
+    let historySpan: TimeInterval = 60
     private var pollTask: Task<Void, Never>?
     private var metadataRequested: Set<String> = []
 
@@ -58,6 +61,7 @@ final class PrinterStore {
         files = []
         metadata = [:]
         metadataRequested = []
+        bedMesh = nil
         start()
     }
 
@@ -118,7 +122,7 @@ final class PrinterStore {
         let now = Date()
         if let last = history.last, now.timeIntervalSince(last.time) < 1 { return }
         history.append(TempSample(time: now, nozzle: s.nozzle?.temperature, bed: s.bed?.temperature, chamber: s.chamber))
-        let cutoff = now.addingTimeInterval(-historySpan)
+        let cutoff = now.addingTimeInterval(-historySpan - 5)   // a little extra so the line reaches the left edge
         if let first = history.firstIndex(where: { $0.time >= cutoff }), first > 0 { history.removeFirst(first) }
     }
 
@@ -129,6 +133,13 @@ final class PrinterStore {
         filesLoading = true
         defer { filesLoading = false }
         if let f = try? await client.files() { files = f }
+    }
+
+    func loadBedMesh() async {
+        guard let client, objects.hasBedMesh, !meshLoading else { return }
+        meshLoading = true
+        defer { meshLoading = false }
+        if let m = try? await client.bedMesh() { bedMesh = m }
     }
 
     func loadMetadata(_ path: String) {

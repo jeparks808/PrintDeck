@@ -63,6 +63,14 @@ public struct PrinterSnapshot: Sendable, Equatable {
     /// `nil` when the printer has no case light.
     public var lightOn: Bool?
 
+    /// CANVAS (or any AFC unit) lanes in lane order; empty when the printer has none.
+    public var lanes: [Lane] = []
+    /// The lane feeding the toolhead, e.g. "CANVAS_2"; `nil` when none is loaded.
+    public var currentLane: String?
+    /// AFC's own state ("Idle", "Loading", …) and its latest message, if any.
+    public var afcState: String?
+    public var afcMessage: String = ""
+
     public var homedAxes: String = ""
     public var position: [Double] = []
 
@@ -137,4 +145,74 @@ public func formatDuration(_ seconds: Double) -> String {
     if h > 0 { return String(format: "%dh %02dm", h, m) }
     if m > 0 { return String(format: "%dm %02ds", m, sec) }
     return "\(sec)s"
+}
+
+/// One filament lane of a CANVAS (Armored Turtle's AFC on COSMOS).
+public struct Lane: Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    /// AFC's lane name, e.g. "CANVAS_1".
+    public var name: String
+    /// 1-based slot number.
+    public var number: Int
+    /// The tool it's mapped to, e.g. "T0".
+    public var tool: String?
+    public var material: String
+    /// "#RRGGBB"
+    public var color: String
+    public var filamentName: String
+    public var vendor: String
+    /// Filament is at the lane's sensors (a spool is in this slot).
+    public var hasFilament: Bool
+    /// Filament from this lane is in the toolhead.
+    public var inToolhead: Bool
+    /// AFC's words for it, e.g. "Ready", "Loaded", "Empty".
+    public var status: String
+
+    public init(name: String, number: Int, tool: String?, material: String, color: String, filamentName: String,
+                vendor: String, hasFilament: Bool, inToolhead: Bool, status: String) {
+        self.name = name; self.number = number; self.tool = tool; self.material = material; self.color = color
+        self.filamentName = filamentName; self.vendor = vendor; self.hasFilament = hasFilament
+        self.inToolhead = inToolhead; self.status = status
+    }
+}
+
+/// A Klipper bed mesh: heights (mm) on a grid over the bed. Row 0 is the front (min Y), column 0 the left (min X).
+public struct BedMesh: Sendable, Equatable {
+    public var profile: String
+    /// The probed points.
+    public var probed: [[Double]]
+    /// Klipper's interpolated mesh (what it actually applies); the probed grid when there is none.
+    public var mesh: [[Double]]
+    public var minX: Double, minY: Double, maxX: Double, maxY: Double
+
+    public init(profile: String, probed: [[Double]], mesh: [[Double]], minX: Double, minY: Double, maxX: Double, maxY: Double) {
+        self.profile = profile; self.probed = probed; self.mesh = mesh.isEmpty ? probed : mesh
+        self.minX = minX; self.minY = minY; self.maxX = maxX; self.maxY = maxY
+    }
+
+    public var lowest: Double { probed.joined().min() ?? 0 }
+    public var highest: Double { probed.joined().max() ?? 0 }
+    /// Highest minus lowest probed point.
+    public var range: Double { highest - lowest }
+    public var mean: Double {
+        let all = Array(probed.joined())
+        return all.isEmpty ? 0 : all.reduce(0, +) / Double(all.count)
+    }
+
+    /// Where a grid cell sits on the bed, in printer mm.
+    public func position(row: Int, column: Int, in grid: [[Double]]) -> (x: Double, y: Double) {
+        let rows = max(1, grid.count - 1), cols = max(1, (grid.first?.count ?? 1) - 1)
+        return (minX + (maxX - minX) * Double(column) / Double(cols), minY + (maxY - minY) * Double(row) / Double(rows))
+    }
+
+    public enum Corner: String, CaseIterable, Sendable { case frontLeft = "Front left", frontRight = "Front right",
+                                                           backLeft = "Back left", backRight = "Back right" }
+
+    /// Each corner's probed height relative to the mean: positive is high (the bed is closer to the nozzle there).
+    public func cornerOffsets() -> [(corner: Corner, offset: Double)] {
+        guard let front = probed.first, let back = probed.last, let fl = front.first, let fr = front.last,
+              let bl = back.first, let br = back.last else { return [] }
+        let m = mean
+        return [(.backLeft, bl - m), (.backRight, br - m), (.frontLeft, fl - m), (.frontRight, fr - m)]
+    }
 }

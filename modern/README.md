@@ -1,8 +1,11 @@
 # PrintDeck for current iPhones and iPads
 
+> This is **modern PrintDeck**, in `modern/`. The original, full-featured iPad 1 app is **legacy PrintDeck**, in
+> [`legacy/`](../legacy/README.md). They are separate apps with no shared code; the
+> [main README](../README.md#two-apps-legacy-and-modern) compares them.
+
 > **Work in progress: stage 1 (monitor and control).** A new SwiftUI app for iOS / iPadOS 17 and later. It's built on
-> **Linux** with [xtool](https://github.com/xtool-org/xtool); no Mac is needed. The iPad 1 app in
-> [`legacy/`](../legacy/README.md) is separate and unchanged.
+> **Linux** with [xtool](https://github.com/xtool-org/xtool); no Mac is needed.
 
 It talks to Klipper printers through **Moonraker**, such as the Centauri Carbon running OpenCentauri **COSMOS**.
 Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is planned.
@@ -10,9 +13,13 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
 ## What works so far
 - **Connect** by typing the printer's address. Automatic discovery needs Apple's multicast entitlement, so it comes later.
 - **Dashboard:** the live camera (MJPEG), the current job with progress, layer, elapsed time, time left and finish
-  time, Pause / Resume / Cancel (Cancel asks first), and nozzle / bed / chamber temperatures with a 10-minute graph.
+  time, Pause / Resume / Cancel (Cancel asks first), and nozzle / bed / chamber temperatures with a one-minute graph.
   Tap the nozzle or bed to set a target. There are also the part, aux and case fans, the case light, and print speed
   presets.
+- **Temperatures:** a page with a graph per heater and a colour key, styled like the iPad app.
+- **CANVAS:** a card with the filament slots and their spool colours.
+- **Bed mesh:** the probed mesh in 2D and 3D, drawn on the Centauri Carbon's real plate with Front / Back / Left /
+  Right marked.
 - **Files:** the printer's G-code, with the slicer details and thumbnail, and **Print this file** (it asks first).
 
 ## Layout
@@ -35,4 +42,5 @@ xtool dev                                     # build, sign and install on the c
 ```
 
 The first install on a device needs **Developer Mode** turned on (Settings → Privacy & Security). With a free Apple
-account, the app has to be reinstalled every 7 days.
+account, the app has to be reinstalled every 7 days. With a paid Apple Developer Program membership it lasts a year,
+and `xtool dev` registers a new device with the team the first time it's plugged in.

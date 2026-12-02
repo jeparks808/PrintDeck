@@ -29,6 +29,8 @@ public struct PrinterObjects: Sendable, Equatable {
     public var ledKind: String = "led"
     public var hasPartFan = false
     public var hasBedMesh = false
+    /// AFC lane names in lane order, e.g. ["CANVAS_1", …]; empty without a CANVAS.
+    public var lanes: [String] = []
 
     public init() {}
 
@@ -56,6 +58,7 @@ public struct PrinterObjects: Sendable, Equatable {
         }
         hasPartFan = objectNames.contains("fan")
         hasBedMesh = objectNames.contains("bed_mesh")
+        if objectNames.contains("AFC") { lanes = names("AFC_lane") }
     }
 
     /// The objects (and fields) the dashboard polls.
@@ -67,6 +70,7 @@ public struct PrinterObjects: Sendable, Equatable {
         if let auxFan { o.append("fan_generic " + auxFan) }
         if let caseFan { o.append("fan_generic " + caseFan) }
         if let caseLed { o.append("\(ledKind) \(caseLed)") }
+        if !lanes.isEmpty { o.append("AFC"); o += lanes.map { "AFC_lane " + $0 } }
         return o
     }
 }
@@ -183,7 +187,44 @@ public struct MoonrakerClient: Sendable {
         let tool = J.dict(s, "toolhead")
         p.homedAxes = J.string(tool, "homed_axes") ?? ""
         p.position = (J.array(tool, "position") ?? []).compactMap { J.double($0) }
+
+        if !objects.lanes.isEmpty, let afc = J.dict(s, "AFC") {
+            p.afcState = J.string(afc, "current_state")
+            p.afcMessage = J.string(J.dict(afc, "message"), "message") ?? ""
+            p.currentLane = J.string(afc, "current_lane")
+            p.lanes = objects.lanes.enumerated().compactMap { i, name in
+                guard let l = J.dict(s, "AFC_lane " + name) else { return nil }
+                return Lane(name: name, number: J.int(l, "lane") ?? i + 1,
+                            tool: J.string(l, "current_map") ?? (J.array(l, "map")?.first as? String),
+                            material: J.string(l, "material") ?? "",
+                            color: J.string(l, "color") ?? "",
+                            filamentName: J.string(l, "filament_name") ?? "",
+                            vendor: J.string(l, "spool_vendor") ?? "",
+                            hasFilament: (l["prep"] as? Bool ?? false) || (l["load"] as? Bool ?? false),
+                            inToolhead: (l["tool_loaded"] as? Bool ?? false) || p.currentLane == name,
+                            status: J.string(l, "filament_status") ?? J.string(l, "status") ?? "")
+            }
+        }
         return p
+    }
+
+    /// The active bed mesh, or `nil` when none is loaded.
+    public func bedMesh() async throws -> BedMesh? {
+        let r = J.dict(try await call("GET", "/printer/objects/query", [URLQueryItem(name: "bed_mesh", value: nil)]))
+        return Self.bedMesh(from: J.dict(J.dict(r, "status"), "bed_mesh") ?? [:])
+    }
+
+    public static func bedMesh(from m: [String: Any]) -> BedMesh? {
+        func grid(_ k: String) -> [[Double]] {
+            ((m[k] as? [Any]) ?? []).map { ((($0 as? [Any]) ?? []).compactMap { J.double($0) }) }.filter { !$0.isEmpty }
+        }
+        let probed = grid("probed_matrix")
+        guard !probed.isEmpty else { return nil }
+        let lo = (J.array(m, "mesh_min") ?? []).compactMap { J.double($0) }
+        let hi = (J.array(m, "mesh_max") ?? []).compactMap { J.double($0) }
+        guard lo.count == 2, hi.count == 2 else { return nil }
+        return BedMesh(profile: J.string(m, "profile_name") ?? "", probed: probed, mesh: grid("mesh_matrix"),
+                       minX: lo[0], minY: lo[1], maxX: hi[0], maxY: hi[1])
     }
 
     /// G-code files on the printer, newest first.

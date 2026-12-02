@@ -7,6 +7,9 @@ Entries before the move to `legacy/` use the old paths from the repository root 
 is now `legacy/tools/make-profiles.py`).
 
 ## Unreleased
+- **Prints sliced on the iPad home the printer on COSMOS.** The start G-code wrote `G28 ;home`, and COSMOS's homing
+  macro reads the comment as the axes to home, so it homed none of them. The heaters warmed up, then the print ended
+  with "Must home axis first". The start G-code now has a plain `G28`. Re-slice files made with an earlier build.
 - **Printing from PrintDeck is confirmed on the real printer (OpenCentauri firmware).** Files sliced on the iPad
   and started with **Print plate** printed on 22 and 23 Nov 2026, with the full five-field start command.
   Pause/resume/stop, the auto bed levelling and time-lapse options, and starting from a CANVAS slot other than 1
