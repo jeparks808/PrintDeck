@@ -1,5 +1,13 @@
 #if os(iOS)
 import SwiftUI
+import UserNotifications
+
+/// Lets print alerts show as banners while PrintDeck is open, too.
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    static let shared = NotificationPresenter()
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .sound] }
+}
 
 @main
 struct PrintDeckApp: App {
@@ -14,6 +22,10 @@ struct PrintDeckApp: App {
             .environment(store)
             .preferredColorScheme(.dark)
             .tint(.orange)
+            .task {
+                UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            }
         }
         .onChange(of: phase) { _, p in
             // Poll only while the app is on screen.

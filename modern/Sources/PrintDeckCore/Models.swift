@@ -73,6 +73,10 @@ public struct PrinterSnapshot: Sendable, Equatable {
 
     public var homedAxes: String = ""
     public var position: [Double] = []
+    /// The Z offset applied on top of the G-code (Klipper's `gcode_move.homing_origin` Z), in mm.
+    public var zOffset: Double?
+    /// Whether any stepper motor is powered; `nil` when the printer doesn't say.
+    public var motorsOn: Bool?
 
     public init() {}
 }

@@ -137,3 +137,18 @@ func fixture(_ name: String) throws -> Any {
     #expect(m.cornerOffsets().count == 4)
     #expect(MoonrakerClient.bedMesh(from: ["probed_matrix": [[Double]]()]) == nil)
 }
+
+@Test func zOffsetAndMotors() {
+    let status: [String: Any] = [
+        "gcode_move": ["homing_origin": [0.0, 0.0, -0.04, 0.0], "speed_factor": 1.0],
+        "stepper_enable": ["steppers": ["stepper_x": false, "stepper_y": true, "stepper_z": false]],
+        "toolhead": ["homed_axes": "xyz", "position": [10.0, 20.0, 5.0, 0.0]],
+    ]
+    let s = MoonrakerClient.snapshot(status: status, objects: PrinterObjects())
+    #expect(s.zOffset == -0.04)
+    #expect(s.motorsOn == true)
+    #expect(s.homedAxes == "xyz")
+    let off = MoonrakerClient.snapshot(status: ["stepper_enable": ["steppers": ["stepper_x": false]]], objects: PrinterObjects())
+    #expect(off.motorsOn == false)
+    #expect(off.zOffset == nil)
+}
