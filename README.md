@@ -20,7 +20,7 @@ PrintDeck is two separate apps in one repository. They share a name, the printer
 |---|---|---|
 | **Devices** | iPad 1 only | iPhone and iPad, iOS / iPadOS 17 or later |
 | **Built with** | Objective-C, UIKit and OpenGL ES, using [Theos](https://theos.dev) on Linux | Swift 6 and SwiftUI, using [xtool](https://github.com/xtool-org/xtool) on Linux (no Mac needed) |
-| **Installed by** | a `.deb` package on a jailbroken iPad (`dpkg -i`) | signing with an Apple developer account and installing over USB (`xtool dev`) |
+| **Installed by** | Cydia on a jailbroken iPad (add the PrintDeck source), or one command from a computer; see [Install](legacy/README.md#install) | signing with an Apple developer account and installing over USB (`xtool dev`) |
 | **Printer firmware** | stock and OpenCentauri (Elegoo's SDCP) and COSMOS (Moonraker), detected automatically | the same, detected automatically (SDCP tested against the simulator so far) |
 | **Live panel** | camera, job, temperatures, fans, light, print speed, pause / resume / stop | the same |
 | **Files** | list, details, 3D toolpath view, print with the printer's print options | the same, plus upload, rename and delete |
@@ -31,7 +31,7 @@ PrintDeck is two separate apps in one repository. They share a name, the printer
 | **3D Design page** | yes | yes, with Tinkercad-style tools and Describe it (Claude) |
 | **Printer touchscreen** (COSMOS) | yes, on the Camera page | yes |
 | **Failure detection** | no | yes: [Obico](https://github.com/TheSpaghettiDetective/obico-server/tree/release/ml_api)'s model watches the camera on the phone, also in the background; it warns, and can pause |
-| **Downloads** | `.deb` files on the [Releases](https://github.com/jeparks808/PrintDeck/releases) page | none yet: build it yourself |
+| **Downloads** | the Cydia source `https://jeparks808.github.io/PrintDeck/`, and `.deb` files on the [Releases](https://github.com/jeparks808/PrintDeck/releases) page | none yet: build it yourself |
 | **Changes** | [legacy/CHANGELOG.md](legacy/CHANGELOG.md) | the commit history of `modern/` |
 
 Which one to use: on an iPad 1, legacy. On anything newer, modern. Modern's SDCP support (stock and OpenCentauri

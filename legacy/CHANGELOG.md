@@ -1,12 +1,19 @@
 # Changelog
 
-Each release's .deb is attached to its [GitHub release](https://github.com/jeparks808/PrintDeck/releases). To install
-it on a jailbroken iPad (iOS 5), copy it over, run `dpkg -i` as root, then run `su mobile -c uicache`.
+Each release's .deb is attached to its [GitHub release](https://github.com/jeparks808/PrintDeck/releases) and published
+to the Cydia source. The README's [Install](README.md#install) section lists the ways to put it on an iPad.
 
 Entries before the move to `legacy/` use the old paths from the repository root (for example `tools/make-profiles.py`
 is now `legacy/tools/make-profiles.py`).
 
 ## Unreleased
+- **Easier installs.** PrintDeck has a Cydia source: add `https://jeparks808.github.io/PrintDeck/` in Cydia and
+  install it from there, with updates in the Changes tab (the iPad needs TLSFix for today's HTTPS).
+  `legacy/tools/install-on-ipad.sh <ipad-address>` installs the newest release from a Linux or macOS computer in one
+  command, with no TLSFix needed. The README has a new Install section.
+
+## 0.3.0 (2 Dec 2026)
+- The app's own version number is now 0.3.0. It had said 0.1.0 since the first release.
 - **Send to slicer and slicing carry on in the background.** Go back to the dashboard while a design is being
   combined or a plate is being sliced or uploaded: the Design card and the Files card show small progress bars,
   and the Slice page opens by itself when the model is ready and again when slicing ends. The Design page shows
