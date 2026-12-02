@@ -26,11 +26,15 @@ struct FilesView: View {
             }
             ForEach(files) { f in
                 NavigationLink(value: f) {
+                  HStack(spacing: 12) {
+                    Thumbnail(url: store.thumbnailURL(for: f.path), size: 48)
+                        .task { store.loadMetadata(f.path) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(f.displayName).lineLimit(2)
                         Text("\(f.modified.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                  }
                 }
                 .swipeActions(edge: .trailing) {
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = f }
@@ -133,6 +137,17 @@ struct FileDetailView: View {
                 if let s = m?.slicer { LabeledContent("Slicer", value: s) }
                 LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
                 LabeledContent("Uploaded", value: file.modified.formatted(date: .abbreviated, time: .shortened))
+                let runs = store.jobs.filter { $0.filename == file.path }
+                if let last = runs.first {
+                    LabeledContent("Last printed", value: "\(last.start.formatted(date: .abbreviated, time: .shortened)) · \(last.status == "completed" ? "finished" : last.status)")
+                    LabeledContent("Printed", value: runs.count == 1 ? "once" : "\(runs.count) times")
+                } else if !store.jobs.isEmpty {
+                    LabeledContent("Last printed", value: "never")
+                }
+                if let tp = store.fileToolpath.toolpath, store.fileToolpath.path == file.path, tp.segmentCount > 0 {
+                    LabeledContent("Footprint", value: String(format: "%.1f × %.1f mm", tp.maxX - tp.minX, tp.maxY - tp.minY))
+                    LabeledContent("On the bed", value: String(format: "X %.0f–%.0f · Y %.0f–%.0f mm", tp.minX, tp.maxX, tp.minY, tp.maxY))
+                }
                 if m == nil {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -171,6 +186,7 @@ struct FileDetailView: View {
         .navigationTitle(file.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { store.loadMetadata(file.path) }
+        .task { if store.jobs.isEmpty { await store.loadHistory() } }
         .confirmationDialog("Print \(file.displayName)?", isPresented: $confirmPrint, titleVisibility: .visible) {
             Button("Print") {
                 store.startPrint(file.path)

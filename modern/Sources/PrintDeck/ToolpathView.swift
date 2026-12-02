@@ -5,10 +5,40 @@ import PrintDeckCore
 
 // MARK: Loading
 
+/// Parsed toolpaths kept on the device, one per viewer ("job" and "file"), as the iPad app does: reopening a file
+/// doesn't download it again. Keyed by the file's path and size.
+enum ToolpathCache {
+    static var folder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("toolpaths")
+    }
+
+    static func load(slot: String, path: String, size: Int64) -> Toolpath? {
+        let info = folder.appendingPathComponent(slot + ".json")
+        guard let d = try? Data(contentsOf: info),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              j["path"] as? String == path,
+              size <= 0 || (j["size"] as? NSNumber)?.int64Value == size,
+              let raw = try? Data(contentsOf: folder.appendingPathComponent(slot + ".tp"), options: .alwaysMapped)
+        else { return nil }
+        return Toolpath(serialized: raw)
+    }
+
+    static func save(_ tp: Toolpath, slot: String, path: String, size: Int64) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? tp.serialized().write(to: folder.appendingPathComponent(slot + ".tp"))
+        let info = try? JSONSerialization.data(withJSONObject: ["path": path, "size": size])
+        try? info?.write(to: folder.appendingPathComponent(slot + ".json"))
+    }
+
+    static func clear() { try? FileManager.default.removeItem(at: folder) }
+}
+
 /// Downloads a G-code file from the printer and turns it into a `Toolpath`, off the main thread.
 /// One loader per place it's shown (the running job, and a file opened in Files), each keeping the last one.
 @MainActor @Observable
 final class ToolpathLoader {
+    let slot: String
+    init(slot: String) { self.slot = slot }
     private(set) var path: String?
     private(set) var toolpath: Toolpath?
     /// 0…1 while downloading and reading; nil when idle.
@@ -16,16 +46,29 @@ final class ToolpathLoader {
     private(set) var error: String?
     private var task: Task<Void, Never>?
 
-    func load(_ path: String, from client: MoonrakerClient?) {
+    func load(_ path: String, from client: MoonrakerClient?, size: Int64 = 0) {
         guard path != self.path || (toolpath == nil && progress == nil) else { return }
         task?.cancel()
         self.path = path
         toolpath = nil
         error = nil
-        guard let client else { error = "Not connected to the printer."; return }
+        let slot = slot
         progress = 0
-        let url = client.fileURL(path)
         task = Task { [weak self] in
+            // The copy saved on the device, if it's this file.
+            let cached = await Task.detached(priority: .userInitiated) { ToolpathCache.load(slot: slot, path: path, size: size) }.value
+            if let cached {
+                guard let self, self.path == path else { return }
+                self.toolpath = cached
+                self.progress = nil
+                return
+            }
+            guard let client else {
+                self?.progress = nil
+                self?.error = "Not connected to the printer."
+                return
+            }
+            let url = client.fileURL(path)
             do {
                 let file = try await Downloader.fetch(url) { p in
                     Task { @MainActor in if self?.path == path { self?.progress = p * 0.8 } }
@@ -42,6 +85,7 @@ final class ToolpathLoader {
                 self.toolpath = tp
                 self.progress = nil
                 if tp.segmentCount == 0 { self.error = "No extrusions found in this file." }
+                else { Task.detached(priority: .utility) { ToolpathCache.save(tp, slot: slot, path: path, size: size) } }
             } catch {
                 guard let self, self.path == path, !(error is CancellationError) else { return }
                 self.progress = nil
@@ -55,6 +99,7 @@ final class ToolpathLoader {
         path = nil
         toolpath = nil
         progress = nil
+        try? FileManager.default.removeItem(at: ToolpathCache.folder.appendingPathComponent(slot + ".json"))
         load(p, from: lastClient)
     }
 
@@ -385,7 +430,7 @@ struct ToolpathView: View {
         }
         .onAppear {
             l.lastClient = store.client
-            l.load(path, from: store.client)
+            l.load(path, from: store.client, size: store.files.first { $0.path == path }?.size ?? 0)
             if !live, let tp = l.toolpath, l.path == path { layer = Double(tp.layerCount) }
         }
         .onChange(of: l.toolpath?.layerCount) { _, n in if !live, let n { layer = Double(n) } }

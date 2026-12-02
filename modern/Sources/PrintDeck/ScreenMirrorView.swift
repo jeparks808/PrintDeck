@@ -95,16 +95,157 @@ final class ScreenMirror {
     }
 }
 
+/// How the Printer screen page shows the printer's touchscreen and the camera.
+enum ScreenLayout: String, CaseIterable, Identifiable {
+    case screenWithCamera, cameraWithScreen, sideBySide, screenOnly, cameraOnly
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .screenWithCamera: "Screen large, camera small"
+        case .cameraWithScreen: "Camera large, screen small"
+        case .sideBySide: "Side by side"
+        case .screenOnly: "Screen only"
+        case .cameraOnly: "Camera only"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .screenWithCamera: "pip"
+        case .cameraWithScreen: "pip.fill"
+        case .sideBySide: "rectangle.split.2x1"
+        case .screenOnly: "rectangle"
+        case .cameraOnly: "camera"
+        }
+    }
+}
+
+/// The printer's touchscreen, live and pressable, with the camera beside it or as picture in picture (either way
+/// round, like FaceTime). Tap the small window to swap; drag it to another corner. Both are remembered.
+/// The Camera page is the same view, opening camera-large with the screen small, and remembering its own layout.
 struct ScreenMirrorView: View {
     @Environment(PrinterStore.self) private var store
     @State private var mirror = ScreenMirror()
+    @AppStorage private var layout: ScreenLayout
+    @AppStorage("PDScreenPipCorner") private var corner = 3   // 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    private let title: String
+
+    init(title: String = "Printer screen", layoutKey: String = "PDScreenLayout", defaultLayout: ScreenLayout = .screenWithCamera) {
+        self.title = title
+        _layout = AppStorage(wrappedValue: defaultLayout, layoutKey)
+    }
+
+    private var needsScreen: Bool { layout != .cameraOnly }
+
+    var body: some View {
+        GeometryReader { geo in
+            let wide = geo.size.width > geo.size.height
+            ZStack {
+                Color.black.ignoresSafeArea()
+                switch layout {
+                case .screenOnly:
+                    ScreenSurface(mirror: mirror, interactive: true)
+                case .cameraOnly:
+                    ZoomableCamera()
+                case .sideBySide:
+                    let stack = wide ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+                    stack {
+                        ScreenSurface(mirror: mirror, interactive: true)
+                        CameraView(url: store.cameraStream, showsFPS: false)
+                    }
+                    .padding(8)
+                case .screenWithCamera:
+                    PictureInPicture(corner: $corner, size: geo.size, swap: { withAnimation(.snappy) { layout = .cameraWithScreen } }) {
+                        ScreenSurface(mirror: mirror, interactive: true)
+                    } small: {
+                        CameraView(url: store.cameraStream, showsFPS: false)
+                    }
+                case .cameraWithScreen:
+                    PictureInPicture(corner: $corner, size: geo.size, swap: { withAnimation(.snappy) { layout = .screenWithCamera } }) {
+                        ZoomableCamera()
+                    } small: {
+                        ScreenSurface(mirror: mirror, interactive: false)
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let on = store.snapshot?.lightOn {
+                Button(on ? "Light off" : "Light on", systemImage: on ? "lightbulb.fill" : "lightbulb") { store.setLight(!on) }
+            }
+            Menu {
+                Picker("Layout", selection: $layout) {
+                    ForEach(ScreenLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                }
+            } label: { Label("Layout", systemImage: layout.icon) }
+        }
+        .onAppear { if needsScreen { mirror.start(host: store.client?.host) } }
+        .onChange(of: needsScreen) { _, on in if on { mirror.start(host: store.client?.host) } else { mirror.stop() } }
+        .onDisappear { mirror.stop() }
+    }
+}
+
+/// A large view with a small one floating in a corner. Tap the small one to swap them; drag it to move it.
+struct PictureInPicture<Main: View, Small: View>: View {
+    @Binding var corner: Int
+    let size: CGSize
+    let swap: () -> Void
+    @ViewBuilder var main: Main
+    @ViewBuilder var small: Small
+    @State private var drag: CGSize = .zero
+
+    var body: some View {
+        let w = max(120, min(size.width, size.height * 1.6) * 0.32)
+        ZStack {
+            main.frame(maxWidth: .infinity, maxHeight: .infinity)
+            small
+                .frame(width: w)
+                .allowsHitTesting(false)   // the small window is one big swap button: nothing inside takes the touch
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.35), lineWidth: 1))
+                .shadow(radius: 8)
+                .overlay(alignment: .topLeading) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.bold)).padding(7)
+                        .background(.black.opacity(0.6), in: Circle()).foregroundStyle(.white).padding(6)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Swap")
+                .offset(drag)
+                // High priority, so the big view's own gestures underneath (zoom, look around, pause) never take it.
+                .highPriorityGesture(TapGesture().onEnded(swap))
+                .highPriorityGesture(DragGesture(minimumDistance: 8)
+                    .onChanged { drag = $0.translation }
+                    .onEnded { g in
+                        // Land in the corner nearest to where it was let go.
+                        let x = (corner % 2 == 1 ? size.width : 0) + g.predictedEndTranslation.width
+                        let y = (corner >= 2 ? size.height : 0) + g.predictedEndTranslation.height
+                        withAnimation(.snappy) {
+                            corner = (y > size.height / 2 ? 2 : 0) + (x > size.width / 2 ? 1 : 0)
+                            drag = .zero
+                        }
+                    })
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing][max(0, min(3, corner))])
+        }
+    }
+}
+
+/// The printer's screen image, scaled to fit; with `interactive`, touches are passed to the printer.
+struct ScreenSurface: View {
+    let mirror: ScreenMirror
+    let interactive: Bool
     @State private var lastMove = Date.distantPast
     @State private var down = false
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color.black
                 if let img = mirror.image {
                     let size = fit(img.size, in: geo.size)
                     Image(uiImage: img)
@@ -124,6 +265,7 @@ struct ScreenMirrorView: View {
                             down = false
                             mirror.touch("up", at: screenPoint(g.location, view: size, screen: img.size))
                         })
+                        .allowsHitTesting(interactive)
                 } else {
                     VStack(spacing: 10) {
                         if mirror.problem == nil { ProgressView() } else { Image(systemName: "display.trianglebadge.exclamationmark").font(.largeTitle) }
@@ -136,10 +278,7 @@ struct ScreenMirrorView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .navigationTitle("Printer screen")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { mirror.start(host: store.client?.host) }
-        .onDisappear { mirror.stop() }
+        .aspectRatio(mirror.image.map { $0.size.width / max(1, $0.size.height) } ?? 480 / 272, contentMode: .fit)
     }
 
     private func fit(_ img: CGSize, in box: CGSize) -> CGSize {

@@ -6,8 +6,10 @@ import PrintDeckCore
 /// The same commands the iPad app's Move/Home page sends.
 struct MachineView: View {
     @Environment(PrinterStore.self) private var store
-    @State private var stepXY = 10.0
-    @State private var stepZ = 1.0
+    @AppStorage("PDJogStepX") private var stepX = 10.0
+    @AppStorage("PDJogStepY") private var stepY = 10.0
+    @AppStorage("PDJogStepZ") private var stepZ = 1.0
+    @State private var printing: PrintFile?
 
     private static let stepsXY: [Double] = [0.1, 1, 10, 50]
     private static let stepsZ: [Double] = [0.05, 0.1, 1, 10]
@@ -18,6 +20,29 @@ struct MachineView: View {
         let busy = store.state.isActive
         ScrollView {
             VStack(spacing: 14) {
+                Card {
+                    CameraView(url: store.cameraStream, tapToPause: true)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
+                Card(title: "Status") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+                        StatusTile(name: "Nozzle", value: heater(s?.nozzle), hot: (s?.nozzle?.target ?? 0) > 0)
+                        StatusTile(name: "Bed", value: heater(s?.bed), hot: (s?.bed?.target ?? 0) > 0)
+                        StatusTile(name: "Chamber", value: s?.chamber.map { String(format: "%.0f°", $0) } ?? "–")
+                        StatusTile(name: "Part fan", value: pct(s?.partFan), hot: (s?.partFan ?? 0) > 0)
+                        StatusTile(name: "Aux fan", value: pct(s?.auxFan), hot: (s?.auxFan ?? 0) > 0)
+                        StatusTile(name: "Case fan", value: pct(s?.caseFan), hot: (s?.caseFan ?? 0) > 0)
+                        StatusTile(name: "Motors", value: s?.motorsOn == true ? "Powered" : s?.motorsOn == false ? "Off" : "–",
+                                   hot: s?.motorsOn == true)
+                        StatusTile(name: "Z offset", value: s?.zOffset.map { String(format: "%.3f", abs($0) < 0.0005 ? 0 : $0) } ?? "–")
+                        StatusTile(name: "Speed", value: "\(Int(((s?.speedFactor ?? 1) * 100).rounded()))%")
+                    }
+                    if let on = s?.lightOn {
+                        Toggle("Case light", isOn: Binding(get: { on }, set: { store.setLight($0) }))
+                    }
+                }
+
                 Card(title: "Position") {
                     HStack {
                         ForEach(Array(["X", "Y", "Z"].enumerated()), id: \.0) { i, axis in
@@ -37,8 +62,8 @@ struct MachineView: View {
                 }
 
                 Card(title: "Move") {
-                    JogRow(axis: "X", step: $stepXY, steps: Self.stepsXY) { store.jog("X", $0) }
-                    JogRow(axis: "Y", step: $stepXY, steps: Self.stepsXY) { store.jog("Y", $0) }
+                    JogRow(axis: "X", step: $stepX, steps: Self.stepsXY) { store.jog("X", $0) }
+                    JogRow(axis: "Y", step: $stepY, steps: Self.stepsXY) { store.jog("Y", $0) }
                     JogRow(axis: "Z", step: $stepZ, steps: Self.stepsZ) { store.jog("Z", $0) }
                     Text("Moving an axis that isn't homed is refused by the printer: home it first.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -101,19 +126,67 @@ struct MachineView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+
+                Card(title: "Print a file") {
+                    ForEach(store.files.prefix(8)) { f in
+                        Button { printing = f } label: {
+                            HStack {
+                                Text(f.displayName).lineLimit(1)
+                                Spacer()
+                                Image(systemName: "printer").foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy || !ready)
+                        Divider()
+                    }
+                    NavigationLink("All files", value: Route.files).font(.subheadline)
+                }
             }
             .padding()
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
         .background(Color(white: 0.06))
+        .confirmationDialog(printing.map { "Print \($0.displayName)?" } ?? "",
+                            isPresented: Binding(get: { printing != nil }, set: { if !$0 { printing = nil } }),
+                            titleVisibility: .visible) {
+            if let f = printing {
+                Button("Print") { store.startPrint(f.path); printing = nil }
+                Button("Cancel", role: .cancel) { printing = nil }
+            }
+        } message: { Text("Make sure the bed is clear.") }
         .navigationTitle("Move / Home")
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private func heater(_ h: Heater?) -> String {
+        guard let h else { return "–" }
+        return h.target > 0 ? String(format: "%.0f° → %.0f°", h.temperature, h.target) : String(format: "%.0f°", h.temperature)
+    }
+
+    private func pct(_ v: Double?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "–" }
+
     private func position(_ s: PrinterSnapshot?, _ i: Int) -> String {
         guard let p = s?.position, p.count > i else { return "–" }
         return String(format: "%.2f", p[i])
+    }
+}
+
+/// A small labelled reading; orange while something is on.
+private struct StatusTile: View {
+    let name: String
+    let value: String
+    var hot = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(hot ? .orange : .primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Color(white: 0.17), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
