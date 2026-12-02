@@ -132,7 +132,24 @@ final class PrinterStore {
             // printdeck://mesh?helper=<url>: where Elegoo firmware's mesh comes from (meshbridge on the printer).
             if let h = arg("helper") { meshHelper = h }
             route = .bedMesh
-        case "slice": route = .slice
+        case "slice":
+            // printdeck://slice[?model=builtin:Sphere|<file in PrintDeck>][&copies=N][&gap=mm][&set=key:value,…][&go=1]
+            route = .slice
+            let sl = slice
+            if let m = arg("model") {
+                if m.hasPrefix("builtin:") { sl.useBuiltin(String(m.dropFirst(8))) }
+                else { sl.load(DesignFiles.root.appendingPathComponent(m)) }
+            }
+            if let n = arg("copies").flatMap(Int.init) { sl.place { $0.copies = n; $0.keepOnPlate() } }
+            if let g = arg("gap").flatMap(Float.init) { sl.place { $0.gap = g; $0.keepOnPlate() } }
+            for kv in (arg("set") ?? "").split(separator: ",") {   // developer aid, as on the iPad
+                let p = kv.split(separator: ":", maxSplits: 1).map(String.init)
+                guard p.count == 2 else { continue }
+                sl.set(Double(p[1]).map(SliceValue.number) ?? .text(p[1]), for: p[0])
+            }
+            if arg("go") == "1" {
+                Task { try? await Task.sleep(nanoseconds: 1_000_000_000); sl.slice(printer: slicePrinter) }
+            }
         case "design":
             pendingDesign = arg("name")
             route = .design

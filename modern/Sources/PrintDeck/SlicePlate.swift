@@ -17,6 +17,9 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
     private let cameraNode = SCNNode()
     private let modelNode = SCNNode()
     private let shadowNode = SCNNode()
+    /// The model and its copies (clones sharing its mesh).
+    private let groupNode = SCNNode()
+    private var offsets: [SIMD2<Float>] = [.zero]
     private var source = ""
     private var model: SliceModel?
     private var placedKey = ""
@@ -49,7 +52,8 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
         scene.rootNode.addChildNode(amb)
         scene.rootNode.addChildNode(makePlate())
         scene.rootNode.addChildNode(shadowNode)
-        scene.rootNode.addChildNode(modelNode)
+        scene.rootNode.addChildNode(groupNode)
+        groupNode.addChildNode(modelNode)
 
         let one = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
         one.maximumNumberOfTouches = 1
@@ -117,7 +121,11 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
 
     /// Shows a model (rebuilding the mesh only when it's a different file).
     func show(_ m: SliceModel?, color hex: String) {
-        guard let m else { modelNode.geometry = nil; shadowNode.geometry = nil; model = nil; return }
+        guard let m else {
+            modelNode.geometry = nil; shadowNode.geometry = nil; model = nil
+            for c in groupNode.childNodes where c !== modelNode { c.removeFromParentNode() }
+            return
+        }
         let newModel = m.source != source || m.triangleCount != model?.triangleCount
         model = m
         if newModel {
@@ -136,7 +144,7 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
         }
         // The bounding box of the transformed mesh, only when the rotation or size changed.
         let mx = m.matrix
-        let key = mx.map { String($0) }.joined(separator: ",")
+        let key = mx.map { String($0) }.joined(separator: ",") + "|\(m.copies)|\(m.gap)"
         if key != placedKey {
             placedKey = key
             var lo = SIMD3<Float>(repeating: .infinity), hi = SIMD3<Float>(repeating: -.infinity)
@@ -150,13 +158,23 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
             }
             centre = SIMD3((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z)
             let w = hi - lo
-            let sh = SCNPlane(width: CGFloat(w.x), height: CGFloat(w.y))
+            offsets = m.copyOffsets(w)
+            let g = m.groupSize(w)
+            let sh = SCNPlane(width: CGFloat(g.x), height: CGFloat(g.y))
             sh.materials = [flat(UIColor(white: 0, alpha: 0.35))]
             shadowNode.geometry = sh
         }
-        modelNode.simdTransform = simd_float4x4(columns: (
-            SIMD4(mx[0], mx[3], mx[6], 0), SIMD4(mx[1], mx[4], mx[7], 0), SIMD4(mx[2], mx[5], mx[8], 0),
-            SIMD4(m.x - centre.x, m.y - centre.y, -centre.z, 1)))
+        // One node per copy: the model's own, then clones that share its mesh and colour.
+        let clones = groupNode.childNodes.filter { $0 !== modelNode }
+        for c in clones.dropFirst(max(0, offsets.count - 1)) { c.removeFromParentNode() }
+        var nodes = [modelNode] + clones.prefix(max(0, offsets.count - 1))
+        while nodes.count < offsets.count { let c = SCNNode(); groupNode.addChildNode(c); nodes.append(c) }
+        for (node, o) in zip(nodes, offsets) {
+            if node !== modelNode { node.geometry = modelNode.geometry }
+            node.simdTransform = simd_float4x4(columns: (
+                SIMD4(mx[0], mx[3], mx[6], 0), SIMD4(mx[1], mx[4], mx[7], 0), SIMD4(mx[2], mx[5], mx[8], 0),
+                SIMD4(m.x + o.x - centre.x, m.y + o.y - centre.y, -centre.z, 1)))
+        }
         shadowNode.position = SCNVector3(m.x, m.y, 0.04)
     }
 
@@ -196,9 +214,9 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
     /// Fills the view with the model.
     func fit() {
         guard let m = model else { home(); return }
-        let s = m.size
+        let s = m.size, g = m.groupSize(s)
         target = SIMD3(m.x, m.y, s.z / 2)
-        distance = max(40, simd_length(s) * 1.9)
+        distance = max(40, simd_length(SIMD3(g.x, g.y, s.z)) * 1.9)
         updateCamera()
     }
 
@@ -226,7 +244,7 @@ final class PlateCanvas: UIView, UIGestureRecognizerDelegate {
     }
 
     private func hitsModel(_ p: CGPoint) -> SCNHitTestResult? {
-        scnView.hitTest(p, options: [.rootNode: modelNode, .ignoreHiddenNodes: true, .searchMode: SCNHitTestSearchMode.closest.rawValue]).first
+        scnView.hitTest(p, options: [.rootNode: groupNode, .ignoreHiddenNodes: true, .searchMode: SCNHitTestSearchMode.closest.rawValue]).first
     }
 
     // MARK: Gestures
