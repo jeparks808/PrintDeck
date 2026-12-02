@@ -101,7 +101,9 @@ struct CameraView: View {
     /// The ••• menu's camera switch: off saves Wi-Fi and battery.
     @AppStorage("PDCameraOn") private var cameraOn = true
 
-    private var streaming: URL? { cameraOn && !paused ? url : nil }
+    @Environment(\.scenePhase) private var phase
+    /// Off the screen there's nothing to show (failure detection fetches its own pictures in the background).
+    private var streaming: URL? { cameraOn && !paused && phase != .background ? url : nil }
 
     var body: some View {
         ZStack {

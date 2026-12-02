@@ -2,6 +2,7 @@
 import Foundation
 import CoreGraphics
 import Metal
+import Accelerate
 import MetalPerformanceShadersGraph
 import PrintDeckCore
 
@@ -9,7 +10,7 @@ import PrintDeckCore
 /// It is built straight from Obico's network description and weight file: each convolution with its batch
 /// normalisation folded in, darknet's max pools, routes and reorg, ending at the region layer's raw output, which
 /// PrintDeckCore turns into boxes. About 30 billion operations per picture; a few tens of milliseconds on an A16.
-final class FailureDetector: @unchecked Sendable {
+final class FailureDetector: FailureEngine, @unchecked Sendable {
     struct LoadError: LocalizedError {
         let errorDescription: String?
     }
@@ -102,12 +103,25 @@ final class FailureDetector: @unchecked Sendable {
         output = outs[outs.count - 1]
     }
 
+    let engine = "GPU"
+
     /// Looks for failures in one picture (stretched to the network's 416 × 416, as Obico does).
     func detect(_ picture: CGImage) throws -> [FailureBox] {
-        let w = inputShape.width, h = inputShape.height
-        guard let pixels = Self.planarRGB(picture, width: w, height: h) else {
+        let values = try raw(Self.pixels(picture))
+        return RegionDecoder.boxes(values, height: outputShape.height, width: outputShape.width, region: region)
+    }
+
+    /// The picture as the network's input.
+    static func pixels(_ picture: CGImage) throws -> [Float] {
+        guard let p = planarRGB(picture, width: 416, height: 416) else {
             throw LoadError(errorDescription: "The picture couldn't be read.")
         }
+        return p
+    }
+
+    /// The network's raw output for an input from `pixels`.
+    func raw(_ pixels: [Float]) throws -> [Float] {
+        let w = inputShape.width, h = inputShape.height
         lock.lock()
         defer { lock.unlock() }
         let feed = MPSGraphTensorData(device: device, data: pixels.withUnsafeBufferPointer { Data(buffer: $0) },
@@ -116,7 +130,7 @@ final class FailureDetector: @unchecked Sendable {
         guard let out = results[output] else { throw LoadError(errorDescription: "The GPU gave no answer.") }
         var values = [Float](repeating: 0, count: outputShape.channels * outputShape.height * outputShape.width)
         values.withUnsafeMutableBytes { out.mpsndarray().readBytes($0.baseAddress!, strideBytes: nil) }
-        return RegionDecoder.boxes(values, height: outputShape.height, width: outputShape.width, region: region)
+        return values
     }
 
     /// The picture as three planes (red, green, blue) of 0…1 values, resized to width × height.
@@ -139,6 +153,41 @@ final class FailureDetector: @unchecked Sendable {
             out[2 * plane + i] = Float(rgba[i * 4 + 2]) / 255
         }
         return out
+    }
+}
+
+/// Runs Obico's network on one picture: on the GPU (on screen) or the CPU (in the background, where iOS doesn't let
+/// apps use the GPU).
+protocol FailureEngine: AnyObject, Sendable {
+    var engine: String { get }
+    func detect(_ picture: CGImage) throws -> [FailureBox]
+    func raw(_ pixels: [Float]) throws -> [Float]
+}
+
+/// The CPU version: PrintDeckCore's DarknetCPU with Accelerate's matrix multiply. A second or so a picture.
+final class CPUFailureDetector: FailureEngine, @unchecked Sendable {
+    private let net: DarknetCPU
+    private let lock = NSLock()
+    let engine = "CPU"
+
+    init(weights url: URL) throws {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        net = try DarknetCPU(config: DarknetConfig(text: ObicoModel.config), weights: data) { m, n, k, a, b, c in
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(m), Int32(n), Int32(k), 1, a, Int32(k), b, Int32(n), 0, c, Int32(n))
+        }
+    }
+
+    func detect(_ picture: CGImage) throws -> [FailureBox] {
+        let p = try FailureDetector.pixels(picture)
+        lock.lock()
+        defer { lock.unlock() }
+        return net.detect(p)
+    }
+
+    func raw(_ pixels: [Float]) throws -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        return net.forward(pixels)
     }
 }
 #endif

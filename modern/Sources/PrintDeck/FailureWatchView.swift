@@ -12,8 +12,10 @@ struct FailureWatchView: View {
         List {
             Section {
                 Toggle("Watch prints for failures", isOn: $w.enabled)
+                Toggle("Keep watching in the background", isOn: $w.background)
+                    .disabled(!w.enabled)
             } footer: {
-                Text("While a print runs, PrintDeck looks at a camera picture every 10 seconds for spaghetti, blobs and parts that came loose, and tells you if the print looks like it's failing. It runs on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") with nothing sent anywhere, and only while PrintDeck is open on screen, so keep it on a stand with Keep screen awake on.")
+                Text("While a print runs, PrintDeck looks at a camera picture every 10 seconds for spaghetti, blobs and parts that came loose, and tells you if the print looks like it's failing. It runs on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") with nothing sent anywhere.\n\nIn the background it keeps going until the print ends: PrintDeck stays running by playing silence (it doesn't stop your music), and the model runs on the processor instead of the graphics chip, which iOS keeps for apps on screen. That uses more battery, so keep the phone charging for long prints. Open PrintDeck once a print has started; swiping it away stops the watch.")
             }
 
             Section {
@@ -45,7 +47,10 @@ struct FailureWatchView: View {
                     LabeledContent("Boxes", value: c.boxes.isEmpty ? "None" : c.boxes.map { String(format: "%.0f%%", $0.confidence * 100) }.joined(separator: ", "))
                     LabeledContent("Taken", value: c.time.formatted(date: .omitted, time: .standard))
                     if c.test, let s = watch.lastTestSeconds {
-                        LabeledContent("Took", value: String(format: "%.1f s", s))
+                        LabeledContent("Took", value: String(format: "%.1f s", s) + (watch.lastEngine.map { " (\($0))" } ?? ""))
+                    }
+                    if let cmp = watch.comparison {
+                        Text(cmp).font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
                     Text(watch.model.isReady ? "Nothing checked yet." : "Download the model to try it.")

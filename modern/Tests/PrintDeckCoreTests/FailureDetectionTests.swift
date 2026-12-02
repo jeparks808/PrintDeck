@@ -176,3 +176,115 @@ import Testing
     // Half the window is now the new print's.
     #expect(abs(s.normal - 0.25) < 1e-6)
 }
+
+// The CPU version of the network (for the background): its im2col convolutions against a direct one.
+
+private func weightFile(_ floats: [Float]) -> Data {
+    var file = Data()
+    for v: Int32 in [0, 2, 0] { withUnsafeBytes(of: v.littleEndian) { file.append(contentsOf: $0) } }
+    withUnsafeBytes(of: UInt64(0)) { file.append(contentsOf: $0) }
+    for f in floats { withUnsafeBytes(of: f.bitPattern.littleEndian) { file.append(contentsOf: $0) } }
+    return file
+}
+
+@Test func cpuConvolutionMatchesADirectOne() throws {
+    let c = try DarknetConfig(text: """
+    [net]
+    height=5
+    width=6
+    channels=2
+    [convolutional]
+    filters=3
+    size=3
+    stride=1
+    pad=1
+    activation=leaky
+    """)
+    var rng = SystemRandomNumberGenerator()
+    let bias = (0..<3).map { _ in Float.random(in: -1...1, using: &rng) }
+    let w = (0..<(3 * 2 * 9)).map { _ in Float.random(in: -1...1, using: &rng) }
+    let x = (0..<(2 * 5 * 6)).map { _ in Float.random(in: -1...1, using: &rng) }
+    let net = try DarknetCPU(config: c, weights: weightFile(bias + w))
+    let y = net.forward(x)
+    #expect(y.count == 3 * 5 * 6)
+    for f in 0..<3 {
+        for oy in 0..<5 {
+            for ox in 0..<6 {
+                var v = bias[f]
+                for ch in 0..<2 {
+                    for ky in 0..<3 {
+                        for kx in 0..<3 {
+                            let iy = oy + ky - 1, ix = ox + kx - 1
+                            guard iy >= 0, iy < 5, ix >= 0, ix < 6 else { continue }
+                            v += w[((f * 2 + ch) * 3 + ky) * 3 + kx] * x[(ch * 5 + iy) * 6 + ix]
+                        }
+                    }
+                }
+                if v < 0 { v *= 0.1 }
+                #expect(abs(y[(f * 5 + oy) * 6 + ox] - v) < 1e-4)
+            }
+        }
+    }
+}
+
+@Test func cpuNetworkRunsEveryLayerKind() throws {
+    // A small network with Obico's layer kinds: conv, max pool, a route back, a 1×1 conv, reorg, a two-way route,
+    // the last conv and the region layer.
+    let c = try DarknetConfig(text: """
+    [net]
+    height=8
+    width=8
+    channels=3
+    [convolutional]
+    batch_normalize=1
+    filters=4
+    size=3
+    stride=1
+    pad=1
+    activation=leaky
+    [maxpool]
+    size=2
+    stride=2
+    [convolutional]
+    batch_normalize=1
+    filters=4
+    size=3
+    stride=1
+    pad=1
+    activation=leaky
+    [maxpool]
+    size=2
+    stride=2
+    [route]
+    layers=-3
+    [convolutional]
+    filters=2
+    size=1
+    stride=1
+    pad=1
+    activation=leaky
+    [reorg3d]
+    stride=2
+    [route]
+    layers=-1,-4
+    [convolutional]
+    filters=12
+    size=1
+    stride=1
+    pad=1
+    activation=linear
+    [region]
+    anchors = 1,1, 2,2
+    classes=1
+    coords=4
+    num=2
+    """)
+    let need = try c.weightCount()
+    let floats = (0..<need).map { i in Float(sin(Double(i)) * 0.5) }
+    // abs() + 0.1 keeps every value positive, batch-norm variances included.
+    let net = try DarknetCPU(config: c, weights: weightFile(floats.map { abs($0) + 0.1 }))
+    let out = net.forward((0..<(3 * 64)).map { Float($0 % 7) / 7 })
+    #expect(out.count == 12 * 2 * 2)
+    #expect(out.allSatisfy { $0.isFinite })
+    _ = net.detect((0..<(3 * 64)).map { Float($0 % 5) / 5 })
+}

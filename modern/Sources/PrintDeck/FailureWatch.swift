@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import UIKit
 import CryptoKit
+import AVFoundation
 import AudioToolbox
 import UserNotifications
 import PrintDeckCore
@@ -212,7 +213,7 @@ final class FailureWatch {
     let model = FailureModelFile()
 
     var enabled = UserDefaults.standard.bool(forKey: "PDFailureWatch") {
-        didSet { UserDefaults.standard.set(enabled, forKey: "PDFailureWatch") }
+        didSet { UserDefaults.standard.set(enabled, forKey: "PDFailureWatch"); keepRunning() }
     }
     /// Obico's sensitivity: 0.8 (fewer alerts) to 1.2 (more).
     var sensitivity = UserDefaults.standard.object(forKey: "PDFailureSensitivity") as? Double ?? 1 {
@@ -221,6 +222,10 @@ final class FailureWatch {
     /// Pause the print when the model is sure (1.75 × what it takes to warn).
     var autoPause = UserDefaults.standard.bool(forKey: "PDFailureAutoPause") {
         didSet { UserDefaults.standard.set(autoPause, forKey: "PDFailureAutoPause") }
+    }
+    /// Keep PrintDeck running in the background while it watches a print.
+    var background = UserDefaults.standard.object(forKey: "PDFailureBackground") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(background, forKey: "PDFailureBackground"); keepRunning() }
     }
 
     private(set) var score = FailureScore()
@@ -233,7 +238,9 @@ final class FailureWatch {
     private(set) var problem: String?
     var alert: Alert?
 
-    @ObservationIgnored private var detector: FailureDetector?
+    @ObservationIgnored private var detector: (any FailureEngine)?
+    /// Tests only: "GPU" or "CPU" instead of choosing by whether the app is on screen.
+    @ObservationIgnored var forcedEngine: String?
     @ObservationIgnored private var scoreKey = ""
     private var printing = false
     @ObservationIgnored private var printName = ""
@@ -245,6 +252,15 @@ final class FailureWatch {
 
     /// Watching now: on, model ready, and a print running.
     var watching: Bool { enabled && model.isReady && printing }
+    /// PrintDeck stays running in the background (and keeps asking the printer) while this is true.
+    /// It gives up after 10 minutes without an answer from the printer (switched off, or out of Wi-Fi range).
+    var keepsRunning: Bool { watching && background && Date().timeIntervalSince(lastAnswer) < 600 }
+    @ObservationIgnored private var lastAnswer = Date()
+
+    /// The printer didn't answer a status poll.
+    func noAnswer() { keepRunning() }
+
+    private func keepRunning() { BackgroundKeeper.shared.set(keepsRunning) }
 
     /// The printer changed: each printer (camera) keeps its own normal level.
     func use(printer address: String) {
@@ -272,7 +288,9 @@ final class FailureWatch {
     }
 
     /// Called with every status poll.
-    func update(_ s: PrinterSnapshot, stream: URL?, snapshot: URL?, pause: @escaping () -> Void) {
+    func update(_ s: PrinterSnapshot, stream: URL?, snapshot: URL?, pause: @escaping () -> Void,
+                refreshCamera: @escaping () async -> (URL?, URL?)) {
+        lastAnswer = Date()
         let name = s.filename
         let active = s.state.isActive   // printing or paused: the same print
         if resuming {
@@ -285,11 +303,12 @@ final class FailureWatch {
         if active, !printing || name != printName { printing = true; startPrint(name) }
         if !active, printing { endPrint() }
         printing = active
+        keepRunning()
         // Resumed after failure detection paused it: the user has looked, so the "paused" banner goes.
         if s.state == .printing, alert?.paused == true { alert = nil }
         guard s.state == .printing, enabled, model.isReady, !checking, Date() >= nextCheck else { return }
         nextCheck = Date().addingTimeInterval(Self.interval)
-        Task { await check(stream: stream, snapshot: snapshot, pause: pause) }
+        Task { await check(stream: stream, snapshot: snapshot, pause: pause, refreshCamera: refreshCamera) }
     }
 
     private func startPrint(_ name: String) {
@@ -327,12 +346,19 @@ final class FailureWatch {
         save()
     }
 
-    private func loadDetector() async throws -> FailureDetector {
-        if let detector { return detector }
+    /// The GPU version while PrintDeck is on screen, the CPU version in the background (iOS refuses GPU work from
+    /// background apps). Only one is kept: each holds the ~200 MB of weights.
+    private func loadDetector(_ want: String? = nil) async throws -> any FailureEngine {
+        let wanted = want ?? forcedEngine ?? (UIApplication.shared.applicationState == .background ? "CPU" : "GPU")
+        if let detector, detector.engine == wanted { return detector }
+        detector = nil
         loadingModel = true
         defer { loadingModel = false }
         let url = FailureModelFile.url
-        let d = try await Task.detached(priority: .userInitiated) { try FailureDetector(weights: url) }.value
+        let d: any FailureEngine = try await Task.detached(priority: .userInitiated) {
+            if wanted == "CPU" { return try CPUFailureDetector(weights: url) as any FailureEngine }
+            return try FailureDetector(weights: url) as any FailureEngine
+        }.value
         detector = d
         return d
     }
@@ -341,15 +367,24 @@ final class FailureWatch {
         guard let image = UIImage(data: data), let cg = image.cgImage else { throw Problem("The camera's picture couldn't be read.") }
         let d = try await loadDetector()
         let boxes = try await Task.detached(priority: .userInitiated) { try d.detect(cg) }.value
+        lastEngine = d.engine
         return (image, boxes)
     }
 
     /// One scheduled check during a print.
-    private func check(stream: URL?, snapshot: URL?, pause: @escaping () -> Void) async {
+    private func check(stream: URL?, snapshot: URL?, pause: @escaping () -> Void,
+                       refreshCamera: () async -> (URL?, URL?)) async {
         checking = true
         defer { checking = false }
         do {
-            let data = try await CameraFrames.grab(stream: stream, snapshot: snapshot)
+            let data: Data
+            do {
+                data = try await CameraFrames.grab(stream: stream, snapshot: snapshot)
+            } catch {
+                // Elegoo's camera goes off when the printer restarts and needs switching on again.
+                let (st, sn) = await refreshCamera()
+                data = try await CameraFrames.grab(stream: st, snapshot: sn)
+            }
             let (image, boxes) = try await run(data)
             guard printing else { return }   // the print ended while we looked
             problem = nil
@@ -376,7 +411,8 @@ final class FailureWatch {
     }
 
     /// Check now (or a picture from a link): shows what the model sees, without counting toward the print.
-    func test(imageURL: URL? = nil, stream: URL?, snapshot: URL?) async {
+    /// `compare`: run the picture through both the GPU and the CPU versions and say how far apart their outputs are.
+    func test(imageURL: URL? = nil, stream: URL?, snapshot: URL?, compare: Bool = false) async {
         guard model.isReady else { problem = "Download the model first."; return }
         checking = true
         defer { checking = false }
@@ -394,14 +430,34 @@ final class FailureWatch {
             lastCheck = Check(time: Date(), image: image, boxes: boxes, test: true)
             problem = nil
             lastTestSeconds = Date().timeIntervalSince(started)
+            if compare, let cg = image.cgImage {
+                let pixels = try FailureDetector.pixels(cg)
+                var outputs: [String: ([Float], Double)] = [:]
+                for e in ["GPU", "CPU"] {
+                    let d = try await loadDetector(e)
+                    _ = try await Task.detached { try d.raw(pixels) }.value   // warm up
+                    let t = Date()
+                    let r = try await Task.detached { try d.raw(pixels) }.value
+                    outputs[e] = (r, Date().timeIntervalSince(t))
+                }
+                if let g = outputs["GPU"], let c = outputs["CPU"], g.0.count == c.0.count {
+                    let diff = zip(g.0, c.0).map { abs($0 - $1) }.max() ?? 0
+                    let range = g.0.map(abs).max() ?? 0
+                    comparison = String(format: "GPU %.2f s, CPU %.2f s; outputs differ by at most %.5f (values up to %.1f)",
+                                        g.1, c.1, diff, range)
+                }
+            }
             if !printing { detector = nil }
         } catch {
             problem = error.localizedDescription
         }
     }
 
-    /// How long the last test took (loading the model the first time included).
+    /// How long the last test took (loading the model the first time included), and where it ran.
     private(set) var lastTestSeconds: Double?
+    private(set) var lastEngine: String?
+    /// The last GPU / CPU comparison (`printdeck://failurewatch?…&engine=both`).
+    private(set) var comparison: String?
 
     private func raise(_ level: FailureScore.Level, paused: Bool) {
         alert = Alert(level: level, paused: paused)
@@ -413,5 +469,68 @@ final class FailureWatch {
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "failure", content: content, trigger: nil))
     }
+}
+/// Keeps PrintDeck running in the background while it watches a print. iOS suspends apps soon after they leave the
+/// screen; one playing audio may keep running, so this plays silence, mixed with whatever else is playing (it doesn't
+/// interrupt music or take over the Now Playing controls). It runs only while a watched print is on.
+@MainActor
+final class BackgroundKeeper {
+    static let shared = BackgroundKeeper()
+    private var player: AVAudioPlayer?
+    private var observer: NSObjectProtocol?
+    private(set) var running = false
+
+    func set(_ on: Bool) { on ? start() : stop() }
+
+    private func start() {
+        guard !running else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            let p = try AVAudioPlayer(data: Self.silence)
+            p.numberOfLoops = -1
+            p.volume = 0
+            p.play()
+            player = p
+            running = true
+        } catch {
+            return
+        }
+        // A phone call or another app's audio session stops ours: start again when it's over.
+        observer = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
+                                                          queue: .main) { n in
+            let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard raw.flatMap(AVAudioSession.InterruptionType.init) == .ended else { return }
+            MainActor.assumeIsolated {
+                guard let p = BackgroundKeeper.shared.player else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                p.play()
+            }
+        }
+    }
+
+    private func stop() {
+        guard running else { return }
+        player?.stop()
+        player = nil
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        running = false
+    }
+
+    /// One second of silence: a 16-bit mono WAV at 8 kHz.
+    private static let silence: Data = {
+        let rate: UInt32 = 8000, samples = 8000
+        var d = Data()
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        d.append(contentsOf: Array("RIFF".utf8)); u32(UInt32(36 + samples * 2))
+        d.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+        d.append(contentsOf: Array("data".utf8)); u32(UInt32(samples * 2))
+        d.append(Data(count: samples * 2))
+        return d
+    }()
 }
 #endif

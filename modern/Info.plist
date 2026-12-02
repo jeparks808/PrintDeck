@@ -38,6 +38,11 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Failure detection keeps running in the background while it watches a print (FailureWatch.swift). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

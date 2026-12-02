@@ -155,16 +155,19 @@ final class PrinterStore {
                 Task { try? await Task.sleep(nanoseconds: 1_000_000_000); sl.slice(printer: slicePrinter) }
             }
         case "failurewatch":
-            // printdeck://failurewatch[?on=0|1][&download=1][&fine=1][&sensitivity=0.8|1|1.2][&pause=0|1][&check=1][&image=<url>]
+            // printdeck://failurewatch[?on=0|1][&download=1][&fine=1][&background=0|1][&engine=gpu|cpu|both][&sensitivity=0.8|1|1.2][&pause=0|1][&check=1][&image=<url>]
             // (image: run the model on any picture, a test that doesn't count toward a print).
             let w = failureWatch
             if let on = arg("on") { w.enabled = on != "0" }
             if let v = arg("sensitivity").flatMap(Double.init) { w.sensitivity = v }
             if let v = arg("pause") { w.autoPause = v != "0" }
+            if let v = arg("background") { w.background = v != "0" }
             if arg("download") == "1" { w.model.download() }
             if arg("fine") == "1" { w.looksFine() }
+            // engine=gpu|cpu runs tests there; engine=both also compares the two.
+            w.forcedEngine = arg("engine").flatMap { ["gpu": "GPU", "cpu": "CPU"][$0] }
             if let i = arg("image").flatMap(URL.init(string:)) {
-                Task { await w.test(imageURL: i, stream: cameraStream, snapshot: cameraSnapshot) }
+                Task { await w.test(imageURL: i, stream: cameraStream, snapshot: cameraSnapshot, compare: arg("engine") == "both") }
             } else if arg("check") == "1" {
                 Task { await w.test(stream: cameraStream, snapshot: cameraSnapshot) }
             }
@@ -323,7 +326,8 @@ final class PrinterStore {
             lastUpdate = Date()
             record(s)
             noticeJobChange(s)
-            failureWatch.update(s, stream: cameraStream, snapshot: cameraSnapshot) { [weak self] in self?.pause() }
+            failureWatch.update(s, stream: cameraStream, snapshot: cameraSnapshot, pause: { [weak self] in self?.pause() },
+                                refreshCamera: { [weak self] in await self?.refreshCamera() ?? (nil, nil) })
             // Elegoo firmware: a bed levelling just finished, so the printer may have saved a new mesh.
             if kind == .sdcp {
                 let leveling = s.message.contains("Levelling")
@@ -341,6 +345,7 @@ final class PrinterStore {
         } catch {
             // Klippy restarting makes the object query fail while Moonraker still answers: keep trying quietly.
             if connected { connected = false }
+            failureWatch.noAnswer()
             lastError = error.localizedDescription
         }
     }
@@ -351,6 +356,21 @@ final class PrinterStore {
         history.append(TempSample(time: now, nozzle: s.nozzle?.temperature, bed: s.bed?.temperature, chamber: s.chamber))
         let cutoff = now.addingTimeInterval(-historySpan - 5)   // a little extra so the line reaches the left edge
         if let first = history.firstIndex(where: { $0.time >= cutoff }), first > 0 { history.removeFirst(first) }
+    }
+
+    @ObservationIgnored private var lastCameraRefresh = Date.distantPast
+
+    /// Asks the printer for its camera again (on Elegoo's firmware this switches it back on, as after a printer
+    /// restart). At most every 20 s.
+    func refreshCamera() async -> (URL?, URL?) {
+        if let client, Date().timeIntervalSince(lastCameraRefresh) > 20 {
+            lastCameraRefresh = Date()
+            if let cam = try? await client.webcam() {
+                cameraStream = cam.stream
+                cameraSnapshot = cam.snapshot
+            }
+        }
+        return (cameraStream, cameraSnapshot)
     }
 
     // MARK: Job alerts
