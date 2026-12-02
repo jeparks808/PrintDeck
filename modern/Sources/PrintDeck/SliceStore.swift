@@ -43,6 +43,7 @@ final class SliceStore {
     static func setUp() {
         guard SliceProfiles.stockURL == nil else { return }
         SliceProfiles.stockURL = Self.resource("StockProfiles", "plist")
+        SliceProfiles.importedURL = Self.resource("Imported", nil)?.appendingPathComponent("ImportedPresets.plist")
         if SliceProfiles.state["process"] == nil { SliceProfiles.resetToDefaults() }
         Slicer.pngEncoder = { rgba, size in
             let data = Data(rgba)
@@ -57,13 +58,13 @@ final class SliceStore {
     }
 
     /// A file from the package's resources, wherever xtool put the bundle.
-    static func resource(_ name: String, _ ext: String) -> URL? {
+    static func resource(_ name: String, _ ext: String?) -> URL? {
         if let u = Bundle.main.url(forResource: name, withExtension: ext) { return u }
         let fm = FileManager.default
         for p in [Bundle.main.bundleURL, Bundle.main.resourceURL].compactMap({ $0 }) {
             for b in (try? fm.contentsOfDirectory(at: p, includingPropertiesForKeys: nil)) ?? [] where b.pathExtension == "bundle" {
                 for c in [b, b.appendingPathComponent("Contents/Resources")] {
-                    let u = c.appendingPathComponent("\(name).\(ext)")
+                    let u = c.appendingPathComponent(ext.map { "\(name).\($0)" } ?? name)
                     if fm.fileExists(atPath: u.path) { return u }
                 }
             }
@@ -301,7 +302,8 @@ final class SliceStore {
 extension PrinterStore {
     /// What the slicer needs to know about this printer: COSMOS's macros and its optional fans and light.
     var slicePrinter: SlicePrinter {
-        SlicePrinter(cosmos: true, auxFan: objects.auxFan, chamberFan: objects.caseFan, caseLed: objects.caseLed)
+        objects.isSDCP ? SlicePrinter(cosmos: false)
+            : SlicePrinter(cosmos: true, auxFan: objects.auxFan, chamberFan: objects.caseFan, caseLed: objects.caseLed)
     }
 }
 #endif

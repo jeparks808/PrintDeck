@@ -51,7 +51,7 @@ struct HistoryView: View {
                 Button("Cancel", role: .cancel) { reprint = nil }
             }
         } message: {
-            Text(store.state.isActive ? "Wait for the current print to finish." : "Make sure the bed is clear.")
+            Text(store.state.isActive ? "Wait for the current print to finish." : "Make sure the bed is clear." + store.printOptionsNote)
         }
     }
 }
@@ -73,7 +73,7 @@ private struct HistoryRow: View {
     var body: some View {
         let (label, color) = look
         HStack(spacing: 12) {
-            Thumbnail(url: job.thumbnail.flatMap { store.client?.fileURL($0) }, size: 50)
+            Thumbnail(url: job.thumbnail.flatMap { store.client?.imageURL($0) }, size: 50)
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.displayName).lineLimit(2)
                     .foregroundStyle(job.exists ? .primary : .secondary)

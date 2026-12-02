@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UserNotifications
+import PrintDeckCore
 
 /// Lets print alerts show as banners while PrintDeck is open, too.
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
@@ -44,6 +45,8 @@ struct ConnectView: View {
     @State private var address = ""
     @State private var checking = false
     @State private var error: String?
+    @State private var searching = false
+    @State private var found: [FoundPrinter]?
     var onDone: (() -> Void)?
 
     var body: some View {
@@ -59,7 +62,36 @@ struct ConnectView: View {
                 } header: {
                     Text("Printer address")
                 } footer: {
-                    Text("The printer's IP address or name on your Wi-Fi. PrintDeck talks to Klipper printers through Moonraker, such as a Centauri Carbon running OpenCentauri COSMOS. Add a port if it isn't 80, for example printer.local:7125.")
+                    Text("The printer's IP address or name on your Wi-Fi. PrintDeck works with an Elegoo Centauri Carbon on Elegoo's own firmware (stock or OpenCentauri) or on OpenCentauri COSMOS, and with other Klipper printers through Moonraker. Add a port if it isn't the usual one, for example printer.local:7125.")
+                }
+                Section {
+                    Button(action: search) {
+                        HStack {
+                            Label("Find printers on this Wi-Fi", systemImage: "antenna.radiowaves.left.and.right")
+                            if searching { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(searching)
+                    if let found {
+                        if found.isEmpty {
+                            Text("None answered. Check the printer is on and on the same Wi-Fi, or type its address.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        ForEach(found) { f in
+                            Button {
+                                address = f.address
+                                connect()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(f.name).foregroundStyle(.primary)
+                                    Text("\(f.address) · \(f.kind.label)\(f.detail.isEmpty ? "" : " · " + f.detail)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } footer: {
+                    if found == nil { Text("Asks every address on your network, which takes a few seconds. iOS may ask to allow PrintDeck to find devices on your local network.") }
                 }
                 if let error {
                     Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
@@ -76,6 +108,14 @@ struct ConnectView: View {
             }
             .navigationTitle("PrintDeck")
             .onAppear { if address.isEmpty { address = store.address } }
+        }
+    }
+
+    private func search() {
+        searching = true
+        Task {
+            found = await PrinterDiscovery.scan(seconds: 3)
+            searching = false
         }
     }
 

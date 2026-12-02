@@ -46,7 +46,7 @@ final class ToolpathLoader {
     private(set) var error: String?
     private var task: Task<Void, Never>?
 
-    func load(_ path: String, from client: MoonrakerClient?, size: Int64 = 0) {
+    func load(_ path: String, from client: (any PrinterClient)?, size: Int64 = 0) {
         guard path != self.path || (toolpath == nil && progress == nil) else { return }
         task?.cancel()
         self.path = path
@@ -89,6 +89,17 @@ final class ToolpathLoader {
             } catch {
                 guard let self, self.path == path, !(error is CancellationError) else { return }
                 self.progress = nil
+                if case PrinterError.http(500, _) = error, client.kind == .sdcp {
+                    // Elegoo's web server answers "device busy" while a job is being prepared or printed.
+                    self.error = "The printer won't send files while it's busy printing. Trying again every 20 s…"
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    if self.path == path, self.toolpath == nil, self.error != nil {
+                        self.path = nil
+                        self.error = nil
+                        self.load(path, from: client, size: size)
+                    }
+                    return
+                }
                 self.error = "Couldn't load the file: \(error.localizedDescription)"
             }
         }
@@ -103,7 +114,7 @@ final class ToolpathLoader {
         load(p, from: lastClient)
     }
 
-    var lastClient: MoonrakerClient?
+    var lastClient: (any PrinterClient)?
 }
 
 /// A file download that reports progress (big G-code files take a minute over the printer's Wi-Fi).
@@ -443,7 +454,12 @@ struct ToolpathView: View {
         guard jobIsThis, let s = store.snapshot else { return nil }
         if s.state == .complete { return tp.segmentCount }
         guard s.state.isActive || s.state == .cancelled || s.state == .error else { return nil }
-        return tp.segmentsDone(at: s.filePosition)
+        if s.filePosition > 0 { return tp.segmentsDone(at: s.filePosition) }
+        // Elegoo's firmware says the layer, not the position in the file: show the layers up to the current one
+        // (the printer's count scaled to the file's, as they can differ by one or two).
+        guard let cur = s.currentLayer, let total = s.totalLayer, total > 0, tp.layerCount > 0 else { return nil }
+        let l = min(tp.layerCount, max(1, Int((Double(cur) * Double(tp.layerCount) / Double(total)).rounded())))
+        return tp.layerStart[l]
     }
 
     private func ranges(_ tp: Toolpath) -> ToolpathRanges {

@@ -96,16 +96,16 @@ private struct SliceBar: View {
             }
             .controlSize(.large)
             if let u = store.uploading {
-                Text("Sending \(u)…").font(.caption).foregroundStyle(.secondary)
+                ProgressView(value: store.uploadProgress) { Text("Sending \(u)…").font(.caption).foregroundStyle(.secondary) }
             }
         }
         .padding()
         .background(Color(white: 0.11))
-        .confirmationDialog("Print this plate?", isPresented: $confirmPrint, titleVisibility: .visible) {
-            Button("Print") { if let r = s.result { upload(r, start: true) } }
-        } message: {
-            Text(store.state.isActive ? "The printer is busy; the file will be uploaded but may not start."
-                 : "Uploads \(s.result?.name ?? "the G-code") and starts printing.")
+        .sheet(isPresented: $confirmPrint) {
+            PrintOptionsSheet(name: s.result?.name ?? "the plate", canUploadOnly: true,
+                              onPrint: { confirmPrint = false; if let r = s.result { upload(r, start: true) } },
+                              onUploadOnly: { confirmPrint = false; if let r = s.result { upload(r, start: false) } },
+                              onCancel: { confirmPrint = false })
         }
     }
 
@@ -129,7 +129,7 @@ func formatDuration(_ s: Double) -> String {
 
 /// The plate tools, as in OrcaSlicer's left toolbar.
 enum PlateTool: String, CaseIterable, Identifiable {
-    case move = "Move", rotate = "Rotate", scale = "Scale", lay = "Lay on face"
+    case move = "Move", rotate = "Rotate", scale = "Scale", lay = "Lay on face", copies = "Copies"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -137,6 +137,7 @@ enum PlateTool: String, CaseIterable, Identifiable {
         case .rotate: "arrow.triangle.2.circlepath"
         case .scale: "arrow.up.left.and.arrow.down.right"
         case .lay: "square.bottomhalf.filled"
+        case .copies: "square.grid.2x2"
         }
     }
 }
@@ -157,8 +158,10 @@ private struct SlicePrepare: View {
     var body: some View {
         let s = store.slice
         let _ = s.revision
+        // The plate on top, the tool panel, model, presets and slots under it (scrolling); both always get room.
+        GeometryReader { g in
         VStack(spacing: 0) {
-            plate(s).frame(maxHeight: .infinity).layoutPriority(1)
+            plate(s).frame(height: max(240, g.size.height * 0.5))
             List {
                 if let m = s.model { Section { toolPanel(m) } header: { Text(tool.rawValue) } }
                 Section("Model") {
@@ -173,6 +176,7 @@ private struct SlicePrepare: View {
                 slotsSection
             }
             .frame(maxHeight: .infinity)
+        }
         }
         .sheet(isPresented: $picking) { ModelPicker() }
         .sheet(item: Binding(get: { editor.map(EditorID.init) }, set: { editor = $0?.id })) { e in
@@ -238,7 +242,7 @@ private struct SlicePrepare: View {
                 if let m = s.model {
                     let z = m.size
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(m.name).font(.caption.weight(.semibold)).lineLimit(1)
+                        Text(m.copies > 1 ? "\(m.name) × \(m.copies)" : m.name).font(.caption.weight(.semibold)).lineLimit(1)
                         Text(String(format: "%.1f × %.1f × %.1f mm", z.x, z.y, z.z)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     .padding(6).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
@@ -258,7 +262,9 @@ private struct SlicePrepare: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             VStack(spacing: 4) {
                 if let m = s.model, !m.fits {
-                    Label(m.size.z > bedSize || m.size.x > bedSize || m.size.y > bedSize ? "Too big for the plate: scale it down" : "Off the edge of the plate",
+                    Label(m.size.z > bedSize || m.size.x > bedSize || m.size.y > bedSize ? "Too big for the plate: scale it down"
+                          : m.copies > m.maxCopiesThatFit ? "The copies don't fit: fewer copies, a smaller gap or a smaller model"
+                          : "Off the edge of the plate",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(.white).padding(6)
                         .background(Color.red.opacity(0.8), in: Capsule())
@@ -342,6 +348,23 @@ private struct SlicePrepare: View {
             .disabled(z.x <= 0)
             Text(lock ? "Sizes keep the model's proportions. Unlock to stretch one side." : "Each size stretches only that side.")
                 .font(.caption).foregroundStyle(.secondary)
+        case .copies:
+            let most = m.maxCopiesThatFit
+            HStack {
+                Stepper("\(m.copies) \(m.copies == 1 ? "copy" : "copies")", value: Binding(get: { m.copies },
+                        set: { n in s.place { $0.copies = n; $0.keepOnPlate() } }), in: 1...SliceModel.maxCopies)
+                    .fixedSize()
+                Spacer()
+                numberButton("Gap", String(format: "%.0f", m.gap), .gap)
+            }
+            HStack {
+                Button("Fill the plate (\(most))") { s.place { $0.copies = most; $0.x = bedSize / 2; $0.y = bedSize / 2 } }
+                    .buttonStyle(.bordered).disabled(most == m.copies)
+                Button("Arrange") { s.place { $0.x = bedSize / 2; $0.y = bedSize / 2; $0.keepOnPlate() } }
+                    .buttonStyle(.bordered)
+            }
+            Text("Copies are laid out in rows, \(String(format: "%.0f", m.gap)) mm apart, and move, turn and scale together. Up to \(most) fit at this size.")
+                .font(.caption).foregroundStyle(.secondary)
         case .lay:
             Text("Tap a flat face of the model on the plate above; it turns so that face is down. The turn about Z is kept.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -368,6 +391,7 @@ private struct SlicePrepare: View {
         case .y: s.place { $0.y = v; $0.keepOnPlate() }
         case .turn: s.place { $0.rotZ = v }
         case .scale: s.place { $0.scale = max(0.01, v / 100); $0.keepOnPlate() }
+        case .gap: s.place { $0.gap = v; $0.keepOnPlate() }
         case .size(let a):
             guard v > 0, let m = s.model else { return }
             let cur = m.size[a]
@@ -382,13 +406,14 @@ private struct SlicePrepare: View {
 }
 
 enum NumberEntry: Hashable {
-    case x, y, turn, scale, size(Int)
+    case x, y, turn, scale, gap, size(Int)
     var title: String {
         switch self {
         case .x: "X (centre)"
         case .y: "Y (centre)"
         case .turn: "Turn about Z"
         case .scale: "Scale"
+        case .gap: "Gap between copies"
         case .size(let a): ["Width", "Depth", "Height"][a]
         }
     }
@@ -487,8 +512,11 @@ private struct PresetMenu: View {
         if !mine.isEmpty {
             Section("My presets") {
                 ForEach(mine.indices, id: \.self) { i in
-                    Button(mine[i]["name"] as? String ?? "") {
+                    Button {
                         s.edit { SliceProfiles.applyUserPreset(mine[i]); if editor == "filament" { FilamentSlots.syncActiveFromSettings() } }
+                    } label: {
+                        Text(mine[i]["name"] as? String ?? "")
+                        if let from = mine[i]["from"] as? String { Text("From \(from)") }   // imported from the computer's slicer
                     }
                 }
             }
@@ -549,7 +577,10 @@ private struct SlotRow: View {
             let printer = SliceProfiles.currentPrinter?["name"] as? String
             ForEach(SliceProfiles.userPresets("filament").indices, id: \.self) { i in
                 let p = SliceProfiles.userPresets("filament")[i]
-                Button(p["name"] as? String ?? "") { s.edit { FilamentSlots.assign(p, user: true, to: index) } }
+                Button { s.edit { FilamentSlots.assign(p, user: true, to: index) } } label: {
+                    Text(p["name"] as? String ?? "")
+                    if let from = p["from"] as? String { Text("From \(from)") }
+                }
             }
             ForEach(SliceProfiles.filaments(for: printer).indices, id: \.self) { i in
                 let p = SliceProfiles.filaments(for: printer)[i]

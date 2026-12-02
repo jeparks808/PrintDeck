@@ -28,6 +28,10 @@ public struct SliceModel: Sendable {
     public var stretch = SIMD3<Float>(1, 1, 1)
     /// Where the footprint's centre sits on the plate (mm; the plate runs 0…256).
     public var x: Float = bedSize / 2, y: Float = bedSize / 2
+    /// How many of it go on the plate, laid out in rows of about √n, `gap` mm apart; (x, y) is the group's centre.
+    public var copies = 1 { didSet { copies = max(1, min(Self.maxCopies, copies)) } }
+    public var gap: Float = 6 { didSet { gap = max(0, min(50, gap)) } }
+    public static let maxCopies = 64
     public var triangleCount: Int { tris.count / 9 }
 
     public init(name: String, source: String, tris: [Float]) { self.name = name; self.source = source; self.tris = tris }
@@ -183,10 +187,45 @@ public struct SliceModel: Sendable {
         return out
     }
 
-    /// The footprint on the plate (min and max x, y in plate coordinates).
+    /// The footprint of all the copies on the plate (min and max x, y in plate coordinates).
     public var footprint: (lo: SIMD2<Float>, hi: SIMD2<Float>) {
-        let s = size
-        return (SIMD2(x - s.x / 2, y - s.y / 2), SIMD2(x + s.x / 2, y + s.y / 2))
+        let g = groupSize(size)
+        return (SIMD2(x - g.x / 2, y - g.y / 2), SIMD2(x + g.x / 2, y + g.y / 2))
+    }
+
+    /// Where each copy's centre sits relative to (x, y): rows of about √n (the last one centred), front row last.
+    public func copyOffsets(_ s: SIMD3<Float>) -> [SIMD2<Float>] {
+        guard copies > 1 else { return [.zero] }
+        let cols = Int(Double(copies).squareRoot().rounded(.up)), rows = (copies + cols - 1) / cols
+        let cw = s.x + gap, ch = s.y + gap
+        return (0..<copies).map { k in
+            let r = k / cols, c = k % cols
+            let inRow = r == rows - 1 ? copies - r * cols : cols
+            return SIMD2((Float(c) - Float(inRow - 1) / 2) * cw, (Float(rows - 1) / 2 - Float(r)) * ch)
+        }
+    }
+
+    /// The width and depth of all the copies together.
+    public func groupSize(_ s: SIMD3<Float>) -> SIMD2<Float> {
+        guard copies > 1 else { return SIMD2(s.x, s.y) }
+        let cols = Int(Double(copies).squareRoot().rounded(.up)), rows = (copies + cols - 1) / cols
+        return SIMD2(Float(cols) * s.x + Float(cols - 1) * gap, Float(rows) * s.y + Float(rows - 1) * gap)
+    }
+
+    /// Every copy's placed triangles, around (0, 0) and standing on z = 0: what the slicer gets.
+    public func plateTriangles() -> [Float] {
+        let one = placedTriangles()
+        guard copies > 1 else { return one }
+        var lo = SIMD2<Float>(repeating: 1e30), hi = SIMD2<Float>(repeating: -1e30)
+        var i = 0
+        while i < one.count { lo = pointwiseMin(lo, SIMD2(one[i], one[i + 1])); hi = pointwiseMax(hi, SIMD2(one[i], one[i + 1])); i += 3 }
+        var out: [Float] = []
+        out.reserveCapacity(one.count * copies)
+        for o in copyOffsets(SIMD3(hi.x - lo.x, hi.y - lo.y, 0)) {
+            i = 0
+            while i < one.count { out += [one[i] + o.x, one[i + 1] + o.y, one[i + 2]]; i += 3 }
+        }
+        return out
     }
 
     /// The placed triangles: transformed, centred on (0, 0) and standing on z = 0.
@@ -230,20 +269,36 @@ public struct SliceModel: Sendable {
 
     /// Moves it back onto the plate if it hangs off an edge (when it's small enough to fit).
     public mutating func keepOnPlate() {
-        let s = size
+        let s = groupSize(size)
         x = s.x >= bedSize ? bedSize / 2 : min(bedSize - s.x / 2, max(s.x / 2, x))
         y = s.y >= bedSize ? bedSize / 2 : min(bedSize - s.y / 2, max(s.y / 2, y))
+    }
+
+    /// The most copies that fit on the plate at this size and gap.
+    public var maxCopiesThatFit: Int {
+        let s = size
+        guard s.x > 0, s.y > 0 else { return 1 }
+        var m = self
+        var best = 1
+        for n in 2...Self.maxCopies {
+            m.copies = n
+            let g = m.groupSize(s)
+            if g.x <= bedSize && g.y <= bedSize { best = n }
+        }
+        return best
     }
 
     public var signature: String {
         "\(source)|\(triangleCount)|\(quarterX)|\(quarterY)|\(String(format: "%.2f", rotZ))|\(String(format: "%.4f", scale))|"
             + orient.map { String(format: "%.4f", $0) }.joined(separator: ",") + "|\(stretch.x),\(stretch.y),\(stretch.z)|\(String(format: "%.2f,%.2f", x, y))"
+            + (copies > 1 ? "|x\(copies)|\(gap)" : "")
     }
 
     /// The placement as a plist dictionary (to remember it), and back.
     public var placement: [String: Any] {
         ["qx": quarterX, "qy": quarterY, "rz": Double(rotZ), "scale": Double(scale), "orient": orient.map(Double.init),
-         "stretch": [Double(stretch.x), Double(stretch.y), Double(stretch.z)], "x": Double(x), "y": Double(y)]
+         "stretch": [Double(stretch.x), Double(stretch.y), Double(stretch.z)], "x": Double(x), "y": Double(y),
+         "copies": copies, "gap": Double(gap)]
     }
 
     public mutating func restore(_ d: [String: Any]) {
@@ -256,6 +311,8 @@ public struct SliceModel: Sendable {
         if let st = d["stretch"] as? [Any], st.count == 3 { stretch = SIMD3(f(st[0]) ?? 1, f(st[1]) ?? 1, f(st[2]) ?? 1) }
         x = f(d["x"]) ?? bedSize / 2
         y = f(d["y"]) ?? bedSize / 2
+        copies = (d["copies"] as? NSNumber)?.intValue ?? (d["copies"] as? Int) ?? 1
+        gap = f(d["gap"]) ?? 6
     }
 }
 
@@ -476,7 +533,7 @@ public enum Slicer {
         let signature = Self.signature(model)
         progress(SliceProgress(fraction: 0, phase: "Preparing"))
         do {
-            var tris = model.placedTriangles()
+            var tris = model.plateTriangles()
             if (s["smartSupports"]?.double ?? 0) > 0 {
                 progress(SliceProgress(fraction: 0, phase: "Building smart supports"))
                 let lh = Float(s["layerHeight"]?.double ?? 0.2)
@@ -610,7 +667,7 @@ public enum Slicer {
     /// A shaded picture of the placed model (RGBA, size × size), orthographic from the front right and above, like
     /// the slicers' plate thumbnails; drawn at 2× and averaged down for smooth edges. Background transparent.
     public static func thumbnail(_ model: SliceModel, size: Int, hex: String) -> [UInt8]? {
-        let t = model.placedTriangles()
+        let t = model.copies > 1 && model.triangleCount * model.copies <= 400_000 ? model.plateTriangles() : model.placedTriangles()
         let n = t.count / 9
         guard n > 0, size >= 8 else { return nil }
         let rgb = FilamentSlots.rgb(hex)
