@@ -1,0 +1,691 @@
+#if os(iOS)
+import SwiftUI
+import UniformTypeIdentifiers
+import PrintDeckCore
+
+/// The Design page (Tinkercad-style, as on the iPad): drop shapes and library parts on the plate, size, move and
+/// turn them, make some holes, and group shapes to merge the solids and cut the holes out. Designs save themselves.
+/// Send to slicer writes the solids as one STL in Documents/PrintDeck.
+struct DesignView: View {
+    @Environment(PrinterStore.self) private var store
+    @State private var tab = 0   // 0 add, 1 edit, 2 arrange
+    @State private var sheet: DesignSheet?
+    @State private var prompt: DesignPrompt?
+    @State private var promptText = ""
+    @State private var confirmDelete = false
+    @State private var confirmLoose = false
+    @State private var importing = false
+
+    var body: some View {
+        let m = store.design
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                CanvasHost(canvas: m.canvas).ignoresSafeArea(edges: .horizontal)
+                topBar(m)
+                if let r = m.readout { Text(r).font(.callout.bold()).padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white).padding(.top, 92) }
+                if let b = m.busy { BusyBox(text: b, progress: m.progress).padding(.top, 130) }
+            }
+            .disabled(m.busy != nil && m.progress == nil)
+            DesignPanel(tab: $tab, sheet: $sheet, prompt: $prompt, promptText: $promptText)
+                .frame(height: 250)
+                .disabled(m.busy != nil)
+        }
+        .navigationTitle(m.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Undo", systemImage: "arrow.uturn.backward") { m.undo() }.disabled(!m.canUndo)
+                Button("Redo", systemImage: "arrow.uturn.forward") { m.redo() }.disabled(!m.canRedo)
+                Menu {
+                    Button("Send to slicer", systemImage: "square.and.arrow.up") {
+                        if m.looseHoles > 0 { confirmLoose = true } else { m.sendToSlicer() }
+                    }
+                    Divider()
+                    Button("New design", systemImage: "plus") { m.newDesign() }
+                    Button("Open…", systemImage: "folder") { sheet = .designs }
+                    Button("Duplicate this design", systemImage: "plus.square.on.square") { m.duplicateDesign() }
+                    Button("Rename…", systemImage: "pencil") { promptText = m.name; prompt = .rename }
+                    Button("Delete this design", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                } label: { Label("Design", systemImage: "ellipsis.circle") }
+            }
+        }
+        .onChange(of: m.selection) { _, sel in if !sel.isEmpty, tab == 0 { tab = 1 } else if sel.isEmpty, tab != 0 { tab = 0 } }
+        .onAppear { consumePending() }
+        .onChange(of: store.pendingModel) { consumePending() }
+        .sheet(item: $sheet) { s in
+            NavigationStack {
+                switch s {
+                case .designs: DesignList { sheet = nil }
+                case .part(let type, let k): PartEditor(type: type, index: k) { sheet = nil }
+                case .models: ModelPicker(importFromFiles: { sheet = nil; importing = true },
+                                          download: { sheet = nil; promptText = ""; prompt = .download }) { sheet = nil }
+                case .pick: PickShapes { sheet = nil }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: Self.modelTypes) { r in
+            if case .success(let url) = r { m.importModel(url) }
+        }
+        .alert(prompt?.title ?? "", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
+            TextField(prompt?.placeholder ?? "", text: $promptText)
+                .keyboardType(prompt?.numeric == true ? .numbersAndPunctuation : .default)
+            Button(prompt?.action ?? "OK") { if let p = prompt { apply(p, m) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(prompt?.message ?? "") }
+        .alert(m.alert?.title ?? "", isPresented: Binding(get: { m.alert != nil }, set: { if !$0 { m.alert = nil } })) {
+            Button("OK") {}
+        } message: { Text(m.alert?.message ?? "") }
+        .confirmationDialog("Delete \(m.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { m.deleteDesign() }
+        }
+        .confirmationDialog("Loose holes", isPresented: $confirmLoose, titleVisibility: .visible) {
+            Button("Send anyway") { m.sendToSlicer() }
+        } message: {
+            let n = m.looseHoles
+            Text("\(n) hole\(n == 1 ? " isn't" : "s aren't") grouped with anything, so \(n == 1 ? "it won't" : "they won't") cut. Select a hole and the shapes it should cut, then Group.")
+        }
+        .sheet(item: Binding(get: { m.exported.map(ExportedFile.init) }, set: { if $0 == nil { m.exported = nil } })) { f in
+            ExportDone(url: f.url) { m.exported = nil }
+                .presentationDetents([.medium])
+        }
+    }
+
+    static let modelTypes: [UTType] = [UTType(filenameExtension: "stl"), UTType(filenameExtension: "obj")].compactMap { $0 } + [.data]
+
+    private func consumePending() {
+        if let u = store.pendingModel { store.pendingModel = nil; store.design.importModel(u) }
+        if let n = store.pendingDesign { store.pendingDesign = nil; store.design.open(n) }
+    }
+
+    private func apply(_ p: DesignPrompt, _ m: DesignModel) {
+        let t = promptText.trimmingCharacters(in: .whitespaces)
+        let v = Float(t.replacingOccurrences(of: ",", with: "."))
+        switch p {
+        case .rename: m.rename(t)
+        case .download: m.download(t)
+        case .savePart: m.saveToLibrary(name: t)
+        case .size(let a): if let v { m.setSize(v, axis: a) }
+        case .position(let a): if let v { m.setPosition(v, axis: a) }
+        case .scale(let a): if let v { m.setScale(v, axis: a) }
+        }
+    }
+
+    @ViewBuilder private func topBar(_ m: DesignModel) -> some View {
+        @Bindable var m = m
+        VStack(spacing: 6) {
+            Picker("Tool", selection: $m.gizmo) {
+                Text("Select").tag(0)
+                Text("Move").tag(1)
+                Text("Rotate").tag(2)
+                Text("Scale").tag(3)
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Toggle(isOn: $m.multiSelect) { Label("Select more", systemImage: "checklist") }
+                    .toggleStyle(.button).buttonStyle(.bordered).controlSize(.small)
+                Spacer()
+                if m.gizmo == 2, !m.selection.isEmpty { InfoChip(text: "Rotation  " + DesignShape.rotationText(m.selected)) }
+                if m.gizmo == 3 { InfoChip(text: scaleText(m)) }
+                Spacer()
+                Menu {
+                    Picker("Snap", selection: $m.snap) {
+                        ForEach([Float(0.1), 0.5, 1, 5], id: \.self) { Text("\(DesignCanvas.g($0)) mm").tag($0) }
+                    }
+                } label: { Label("Snap \(DesignCanvas.g(m.snap))", systemImage: "ruler").font(.caption) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+        .padding(8)
+    }
+
+    private func scaleText(_ m: DesignModel) -> String {
+        _ = m.revision
+        guard let p = m.canvas.scalePercent() else { return "Select one shape to scale it" }
+        return "X \(DesignCanvas.g(p.x)) %  Y \(DesignCanvas.g(p.y)) %  Z \(DesignCanvas.g(p.z)) %" + (m.uniformScale ? "  ·  uniform" : "")
+    }
+}
+
+struct ExportedFile: Identifiable { let url: URL; var id: URL { url } }
+
+enum DesignSheet: Identifiable, Hashable {
+    case designs, models, pick
+    case part(String, Int?)
+    var id: String {
+        switch self {
+        case .designs: "designs"
+        case .models: "models"
+        case .pick: "pick"
+        case .part(let t, let k): "part.\(t).\(k ?? -1)"
+        }
+    }
+}
+
+enum DesignPrompt: Hashable {
+    case rename, download, savePart, size(Int), position(Int), scale(Int)
+    var title: String {
+        switch self {
+        case .rename: "Rename design"
+        case .download: "Download a model"
+        case .savePart: "Save part"
+        case .size(let a): ["Width", "Depth", "Height"][a]
+        case .position(let a): ["X (centre)", "Y (centre)", "Lift (bottom)"][a]
+        case .scale(let a): "Scale \(["X", "Y", "Z"][a])"
+        }
+    }
+    var message: String {
+        switch self {
+        case .rename: ""
+        case .download: "A link to an STL or OBJ file."
+        case .savePart: "It will be in Models… for any design."
+        case .scale: "%"
+        default: "mm"
+        }
+    }
+    var placeholder: String { self == .download ? "https://…" : "" }
+    var action: String { self == .download ? "Download" : self == .savePart ? "Save" : "Set" }
+    var numeric: Bool { switch self { case .size, .position, .scale: true; default: false } }
+}
+
+private struct InfoChip: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
+    }
+}
+
+private struct BusyBox: View {
+    let text: String
+    let progress: Double?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ProgressView().tint(.white)
+                Text(progress.map { "\(text)  ·  \(Int($0 * 100)) %" } ?? text).font(.callout.bold())
+            }
+            if let progress { ProgressView(value: progress).tint(.white) }
+        }
+        .padding(14)
+        .frame(maxWidth: 360)
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(.white)
+    }
+}
+
+private struct CanvasHost: UIViewRepresentable {
+    let canvas: DesignCanvas
+    func makeUIView(context: Context) -> DesignCanvas { canvas }
+    func updateUIView(_ v: DesignCanvas, context: Context) {}
+}
+
+// MARK: - Bottom panel
+
+private struct DesignPanel: View {
+    @Environment(PrinterStore.self) private var store
+    @Binding var tab: Int
+    @Binding var sheet: DesignSheet?
+    @Binding var prompt: DesignPrompt?
+    @Binding var promptText: String
+
+    var body: some View {
+        let m = store.design
+        VStack(spacing: 0) {
+            Picker("Panel", selection: $tab) {
+                Text("Add").tag(0)
+                Text(m.selection.isEmpty ? "Edit" : "Edit (\(m.selection.count))").tag(1)
+                Text("Arrange").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .padding(8)
+            ScrollView {
+                switch tab {
+                case 0: AddPanel(sheet: $sheet)
+                case 1: EditPanel(sheet: $sheet, prompt: $prompt, promptText: $promptText)
+                default: ArrangePanel(sheet: $sheet)
+                }
+            }
+        }
+        .background(Color(white: 0.09))
+    }
+}
+
+private struct Tile: View {
+    let title: String
+    let icon: String
+    var tint: Color = .accentColor
+    var dashed = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.title2).frame(height: 30)
+                Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
+            }
+            .frame(width: 74, height: 70)
+            .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                if dashed { RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(tint) }
+            }
+            .foregroundStyle(tint)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private func shapeIcon(_ k: String) -> String {
+    ["box": "cube.fill", "cylinder": "cylinder.fill", "sphere": "circle.fill", "dome": "circle.bottomhalf.filled",
+     "cone": "cone.fill", "pyramid": "pyramid.fill", "roof": "house.fill", "wedge": "triangle.fill", "tube": "circle.circle",
+     "torus": "smallcircle.circle"][k] ?? "cube"
+}
+
+private func partIcon(_ t: String) -> String {
+    ["bolt": "screwdriver", "nut": "hexagon", "threadedHole": "circle.dotted", "screwHole": "circle.and.line.horizontal",
+     "edgeHole": "circle.dashed", "roundedBox": "square.fill", "roundedCylinder": "capsule.fill", "gear": "gearshape.fill"][t] ?? "puzzlepiece"
+}
+
+private struct AddPanel: View {
+    @Environment(PrinterStore.self) private var store
+    @Binding var sheet: DesignSheet?
+    private let rows = [GridItem(.adaptive(minimum: 74), spacing: 8)]
+
+    var body: some View {
+        let m = store.design
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Shapes").font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: rows, spacing: 8) {
+                ForEach(DesignShape.kinds, id: \.self) { k in
+                    Tile(title: DesignShape.title(forKind: k), icon: shapeIcon(k)) { m.addShape(k, hole: false) }
+                }
+                Tile(title: "Box hole", icon: "cube", tint: .gray, dashed: true) { m.addShape("box", hole: true) }
+                Tile(title: "Cylinder hole", icon: "cylinder", tint: .gray, dashed: true) { m.addShape("cylinder", hole: true) }
+            }
+            Text("Library").font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: rows, spacing: 8) {
+                ForEach(DesignParts.types, id: \.self) { t in
+                    Tile(title: t == "roundedCylinder" ? "Round cylinder" : DesignParts.title(t), icon: partIcon(t),
+                         tint: DesignParts.isHole(t) ? .gray : .orange, dashed: DesignParts.isHole(t)) { sheet = .part(t, nil) }
+                }
+                Tile(title: "Models…", icon: "shippingbox", tint: .green) { sheet = .models }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+    }
+}
+
+private struct Stepper3: View {
+    let name: String
+    let value: String
+    let minus: () -> Void
+    let plus: () -> Void
+    let edit: () -> Void
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(name).font(.caption).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
+            Button(action: minus) { Image(systemName: "minus") }.buttonStyle(.bordered).controlSize(.small)
+            Button(action: edit) { Text(value).font(.callout.monospacedDigit()).frame(minWidth: 58) }.buttonStyle(.bordered).controlSize(.small)
+            Button(action: plus) { Image(systemName: "plus") }.buttonStyle(.bordered).controlSize(.small)
+        }
+    }
+}
+
+private struct EditPanel: View {
+    @Environment(PrinterStore.self) private var store
+    @Binding var sheet: DesignSheet?
+    @Binding var prompt: DesignPrompt?
+    @Binding var promptText: String
+
+    var body: some View {
+        let m = store.design
+        let _ = m.revision
+        let sel = m.selected
+        if sel.isEmpty {
+            VStack(spacing: 8) {
+                Text("Tap a shape to select it, or add one.").foregroundStyle(.secondary)
+                HStack {
+                    Button("Select all") { m.selectAll() }.disabled(m.shapes.isEmpty)
+                    Button("Pick shapes…") { sheet = .pick }.disabled(m.shapes.isEmpty)
+                }.buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity).padding()
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(sel.count == 1 ? sel[0].title : "\(sel.count) shapes").font(.headline).lineLimit(1)
+                    if let s = m.single, s.kind == "part", let t = s.partType {
+                        Text(DesignParts.describe(t, s.parameters ?? [:])).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(get: { sel.allSatisfy(\.hole) ? 1 : 0 }, set: { m.setHole($0 == 1) })) {
+                        Text("Solid").tag(0)
+                        Text("Hole").tag(1)
+                    }
+                    .pickerStyle(.segmented).frame(width: 130)
+                }
+                HStack(spacing: 8) {
+                    ForEach(DesignModel.colors.indices, id: \.self) { i in
+                        let c = DesignModel.colors[i]
+                        Button { m.setColor(c) } label: {
+                            Circle().fill(Color(uiColor: DesignCanvas.uiColor(c))).frame(width: 28, height: 28)
+                                .overlay { if sel.allSatisfy({ !$0.hole && $0.color == c }) { Circle().stroke(.white, lineWidth: 2.5) } }
+                        }
+                        .accessibilityLabel(DesignModel.colorNames[i])
+                    }
+                }
+                if m.gizmo == 3, let p = m.canvas.scalePercent() {
+                    @Bindable var mb = m
+                    ForEach(0..<3, id: \.self) { a in
+                        Stepper3(name: ["X %", "Y %", "Z %"][a], value: DesignCanvas.g(p[a]),
+                                 minus: { m.stepScale(a, -1) }, plus: { m.stepScale(a, 1) },
+                                 edit: { promptText = DesignCanvas.g(p[a]); prompt = .scale(a) })
+                    }
+                    HStack {
+                        Toggle("Uniform", isOn: $mb.uniformScale).toggleStyle(.button).buttonStyle(.bordered)
+                        Button("Reset to 100 %") { m.canvas.resetScaleBase(); m.revision += 1 }.buttonStyle(.bordered)
+                    }.controlSize(.small)
+                } else if let s = m.single {
+                    let L = s.axisLengths
+                    ForEach(0..<3, id: \.self) { a in
+                        Stepper3(name: ["W", "D", "H"][a], value: "\(DesignCanvas.g(L[a])) mm",
+                                 minus: { m.stepSize(a, -1) }, plus: { m.stepSize(a, 1) },
+                                 edit: { promptText = DesignCanvas.g(L[a]); prompt = .size(a) })
+                    }
+                }
+                ForEach(0..<3, id: \.self) { a in
+                    Stepper3(name: ["X", "Y", "Lift"][a], value: "\(DesignCanvas.g(m.position(a))) mm",
+                             minus: { m.stepPosition(a, -1) }, plus: { m.stepPosition(a, 1) },
+                             edit: { promptText = DesignCanvas.g(m.position(a)); prompt = .position(a) })
+                }
+                HStack(spacing: 6) {
+                    Text("Turn").font(.caption).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
+                    ForEach(0..<3, id: \.self) { a in
+                        Button("\(["X", "Y", "Z"][a])+") { m.turn(a, 1) }
+                        Button("\(["X", "Y", "Z"][a])−") { m.turn(a, -1) }
+                    }
+                    Button("\(Int(m.turnStep))°") { m.cycleTurnStep() }
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
+                    Button("Duplicate", systemImage: "plus.square.on.square") { m.duplicate() }
+                    Button("Delete", systemImage: "trash", role: .destructive) { m.deleteSelection() }
+                    Button("Group", systemImage: "square.on.square.intersection.dashed") { m.group() }.disabled(sel.count < 2)
+                    Button("Ungroup", systemImage: "square.on.square.dashed") { m.ungroup() }.disabled(!sel.contains { $0.kind == "group" })
+                    Menu {
+                        Button("Left ↔ right (X)") { m.mirror(0) }
+                        Button("Front ↔ back (Y)") { m.mirror(1) }
+                        Button("Upside down (Z)") { m.mirror(2) }
+                    } label: { Label("Mirror", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                    Button("Drop to plate", systemImage: "arrow.down.to.line") { m.dropToPlate() }
+                    Button("Reset rotation", systemImage: "arrow.counterclockwise") { m.resetRotation() }
+                    if let s = m.single, let k = m.selection.first {
+                        if s.kind == "part", let t = s.partType {
+                            Button("Edit part…", systemImage: "slider.horizontal.3") { sheet = .part(t, k) }
+                        } else if DesignParts.kindHasOptions(s.kind) {
+                            Button("Options…", systemImage: "slider.horizontal.3") { sheet = .part("shape." + s.kind, k) }
+                        }
+                        Button("Save part…", systemImage: "tray.and.arrow.down") {
+                            promptText = s.kind == "part" ? DesignParts.describe(s.partType ?? "", s.parameters ?? [:]) : s.title
+                            prompt = .savePart
+                        }
+                    }
+                }
+                .buttonStyle(.bordered).controlSize(.small).labelStyle(.titleAndIcon)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+        }
+    }
+}
+
+private struct ArrangePanel: View {
+    @Environment(PrinterStore.self) private var store
+    @Binding var sheet: DesignSheet?
+
+    var body: some View {
+        let m = store.design
+        let n = m.selection.count
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button("Pick shapes…", systemImage: "checklist") { sheet = .pick }
+                Button("Select all") { m.selectAll() }
+                Spacer()
+                Text(n == 0 ? "Nothing selected" : "\(n) selected").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Align (two or more)").font(.caption).foregroundStyle(.secondary)
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0..<3, id: \.self) { axis in
+                    GridRow {
+                        Text(["X", "Y", "Z"][axis]).font(.caption.bold())
+                        ForEach(0..<3, id: \.self) { mode in
+                            Button(axis == 2 ? ["Bottoms", "Middles", "Tops"][mode] : axis == 0 ? ["Lefts", "Centres", "Rights"][mode] : ["Fronts", "Centres", "Backs"][mode]) {
+                                m.align(axis: axis, mode: mode)
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(n < 2)
+            HStack {
+                Text("Space evenly").font(.caption).foregroundStyle(.secondary)
+                Button("Along X") { m.spaceEvenly(axis: 0) }
+                Button("Along Y") { m.spaceEvenly(axis: 1) }
+            }
+            .disabled(n < 2)
+            Menu {
+                Button("Touching (no gap)") { m.arrangeGrid(gap: 0) }
+                Button("2 mm gaps") { m.arrangeGrid(gap: 2) }
+                Button("5 mm gaps") { m.arrangeGrid(gap: 5) }
+                Button("10 mm gaps") { m.arrangeGrid(gap: 10) }
+            } label: { Label("Arrange in a grid…", systemImage: "square.grid.3x3") }
+                .disabled(n < 2)
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+    }
+}
+
+// MARK: - Sheets
+
+private struct DesignList: View {
+    @Environment(PrinterStore.self) private var store
+    @State private var names = Design.savedNames()
+    let done: () -> Void
+    var body: some View {
+        List {
+            ForEach(names, id: \.self) { n in
+                Button { store.design.open(n); done() } label: {
+                    HStack { Text(n); Spacer(); if n == store.design.name { Image(systemName: "checkmark") } }
+                }
+            }
+            .onDelete { idx in
+                for i in idx { store.design.delete(named: names[i]) }
+                names = Design.savedNames()
+            }
+        }
+        .overlay { if names.isEmpty { Text("No designs yet").foregroundStyle(.secondary) } }
+        .navigationTitle("Designs")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done", action: done) }
+    }
+}
+
+/// A library part's parameters (or a shape's options, type "shape.<kind>"): made in the background on Done.
+private struct PartEditor: View {
+    @Environment(PrinterStore.self) private var store
+    let type: String
+    let index: Int?
+    let done: () -> Void
+    @State private var p: [String: Double] = [:]
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(DesignParts.spec(type)) { row in
+                    switch row.kind {
+                    case .number(let lo, let hi, let step, let unit):
+                        let b = Binding(get: { p[row.key] ?? lo }, set: { p[row.key] = min(hi, max(lo, $0)) })
+                        Stepper(value: b, in: lo...hi, step: step) {
+                            HStack {
+                                Text(row.title)
+                                Spacer()
+                                TextField("", value: b, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 70)
+                                if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
+                            }
+                        }
+                    case .choice(let c):
+                        Picker(row.title, selection: Binding(get: { Int((p[row.key] ?? 0).rounded()) }, set: { p[row.key] = Double($0) })) {
+                            ForEach(c.indices, id: \.self) { Text(c[$0]).tag($0) }
+                        }
+                    case .toggle:
+                        Toggle(row.title, isOn: Binding(get: { (p[row.key] ?? 0) != 0 }, set: { p[row.key] = $0 ? 1 : 0 }))
+                    }
+                }
+            } footer: { Text(DesignParts.describe(type, p)) }
+            if type.hasPrefix("shape.") {
+                Section { Button("Plain shape (no options)") { p = DesignParts.stock(type) } }
+            }
+        }
+        .navigationTitle(DesignParts.title(type))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(index == nil ? "Add" : "Update") {
+                    let m = store.design
+                    if type.hasPrefix("shape."), let k = index { m.setOptions(p, for: k) } else { m.makePart(type, p, replacing: index) }
+                    done()
+                }
+            }
+        }
+        .onAppear {
+            let m = store.design
+            if let k = index, k < m.shapes.count {
+                let s = m.shapes[k]
+                p = type.hasPrefix("shape.") ? s.editableOptions : (s.parameters ?? DesignParts.defaults(type))
+            } else { p = DesignParts.defaults(type) }
+        }
+    }
+}
+
+private struct ModelPicker: View {
+    @Environment(PrinterStore.self) private var store
+    let importFromFiles: () -> Void
+    let download: () -> Void
+    let done: () -> Void
+    @State private var parts = DesignModel.modelFiles(in: DesignFiles.library)
+    @State private var models = DesignModel.modelFiles(in: DesignFiles.root)
+
+    var body: some View {
+        List {
+            Section {
+                Button("Import from Files…", systemImage: "folder", action: importFromFiles)
+                Button("Download from a link…", systemImage: "link", action: download)
+            }
+            Section("Saved parts") {
+                if parts.isEmpty { Text("Select a shape, then Save part….").foregroundStyle(.secondary) }
+                ForEach(parts, id: \.self) { u in row(u, nil) }
+                    .onDelete { idx in for i in idx { try? FileManager.default.removeItem(at: parts[i]) }; parts = DesignModel.modelFiles(in: DesignFiles.library) }
+            }
+            Section("Handy models") {
+                ForEach(DesignModel.handyModels, id: \.url) { h in row(h.url, h.note) }
+            }
+            Section("Models on this device") {
+                if models.isEmpty { Text("STL and OBJ files in Files › PrintDeck show here.").foregroundStyle(.secondary) }
+                ForEach(models, id: \.self) { u in row(u, nil) }
+                    .onDelete { idx in for i in idx { try? FileManager.default.removeItem(at: models[i]) }; models = DesignModel.modelFiles(in: DesignFiles.root) }
+            }
+        }
+        .navigationTitle("Models")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done", action: done) }
+    }
+
+    private func row(_ u: URL, _ note: String?) -> some View {
+        Button { store.design.importModel(u); done() } label: {
+            VStack(alignment: .leading) {
+                Text(u.deletingPathExtension().lastPathComponent)
+                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
+private struct PickShapes: View {
+    @Environment(PrinterStore.self) private var store
+    let done: () -> Void
+    var body: some View {
+        let m = store.design
+        List {
+            Section {
+                Button("Select all") { m.selectAll() }
+                Button("Select none") { m.select([]) }
+            }
+            Section {
+                ForEach(m.shapes.indices, id: \.self) { i in
+                    let s = m.shapes[i]
+                    Button {
+                        var sel = m.selection
+                        if sel.contains(i) { sel.remove(i) } else { sel.insert(i) }
+                        m.select(sel)
+                    } label: {
+                        HStack {
+                            if s.hole { Circle().strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [3, 2])).foregroundStyle(.gray).frame(width: 22, height: 22) }
+                            else { Circle().fill(Color(uiColor: DesignCanvas.uiColor(s.color))).frame(width: 22, height: 22) }
+                            Text(s.title)
+                            Spacer()
+                            if m.selection.contains(i) { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+        }
+        .navigationTitle("Pick shapes")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done", action: done) }
+    }
+}
+
+private struct ExportDone: View {
+    let url: URL
+    let done: () -> Void
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
+            Text("Ready to slice").font(.title3.bold())
+            Text("\(url.lastPathComponent) is in Files › On My iPhone › PrintDeck › PrintDeck.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            ShareLink(item: url) { Label("Share or open in a slicer", systemImage: "square.and.arrow.up") }
+                .buttonStyle(.borderedProminent)
+            Button("Done", action: done)
+        }
+        .padding()
+    }
+}
+
+/// The dashboard's card: Design and the saved designs.
+struct DesignCard: View {
+    var body: some View {
+        Card {
+            NavigationLink(value: Route.design) {
+                HStack(spacing: 14) {
+                    Image(systemName: "cube.transparent").font(.system(size: 34)).foregroundStyle(.tint).frame(width: 50)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Design").font(.headline)
+                        Text("Make a part from shapes, holes, bolts and gears, then send it to the slicer.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+#endif

@@ -251,3 +251,27 @@ func fixture(_ name: String) throws -> Any {
     #expect(back?.lineTypesPresent == [.outerWall])
     #expect(Toolpath(serialized: Data([1, 2, 3])) == nil)
 }
+
+@Test func designGroupCutsHole() throws {
+    let box = try #require(DesignShape.make(kind: "box", size: Vec3(20, 20, 10), x: 0, y: 0))
+    #expect(abs(box.worldMin.z) < 0.001 && abs(box.worldMax.x - 10) < 0.001)
+    var hole = try #require(DesignShape.make(kind: "cylinder", size: Vec3(6, 6, 30), x: 0, y: 0))
+    hole.hole = true
+    let g = try #require(DesignShape.group([box, hole]))
+    #expect(g.kind == "group" && !g.hole && g.children?.count == 2)
+    #expect(abs(g.worldMax.x - 10) < 0.01 && abs(g.worldMin.z) < 0.01)
+    #expect(g.mesh.count > box.mesh.count)
+    let back = g.ungrouped()
+    #expect(abs(back[0].worldMax.x - 10) < 0.01 && back[1].hole)
+
+    let bolt = try #require(DesignParts.part("bolt", DesignParts.stock("bolt"), x: 0, y: 0))
+    #expect(bolt.title == "M3 bolt" && bolt.mesh.count > 100)
+    let rounded = try #require(box.withOptions(["edge": 1, "radius": 2, "which": 0]))
+    #expect(rounded.mesh.count > box.mesh.count && abs(rounded.worldMax.x - 10) < 0.01)
+
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("pd-test.stl")
+    try g.writeSTL(to: url)
+    let tris = try ModelFile.read(url)
+    #expect(tris.count == g.mesh.tris.count)
+    try? FileManager.default.removeItem(at: url)
+}
