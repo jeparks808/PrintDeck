@@ -7,6 +7,9 @@ Entries before the move to `legacy/` use the old paths from the repository root 
 is now `legacy/tools/make-profiles.py`).
 
 ## Unreleased
+- **Prints sliced on the iPad home the printer on COSMOS.** The start G-code wrote `G28 ;home`, and COSMOS's homing
+  macro reads the comment as the axes to home, so it homed none of them. The heaters warmed up, then the print ended
+  with "Must home axis first". The start G-code now has a plain `G28`. Re-slice files made with an earlier build.
 - **Printer touchscreen on the Camera page (COSMOS).** **Touchscreen** shows the printer's own screen, live, beside
   the camera, and taps and drags on it reach the printer. It needs PrintDeck's small mirror service on the printer:
   `tools/screen-mirror/install.sh <printer-ip>`.

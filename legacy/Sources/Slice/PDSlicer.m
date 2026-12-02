@@ -1061,7 +1061,9 @@ static int PDum(double mm) { return (int)lround(mm * 1000.0); }
 		if (!cosmos) return [NSString stringWithFormat:@"M106 P%d S%ld ;%@\n", idx, lround(pct * 2.55), note];
 		return name ? [NSString stringWithFormat:@"SET_FAN_SPEED FAN=%@ SPEED=%.2f ;%@\n", name, pct / 100.0, note] : @"";
 	};
-	[start appendFormat:@"M140 S%d\nG90\nM83\nG28 ;home\n%@", bed, cosmos ? @"" : @"M729 ;clean nozzle\n"];
+	// A bare G28, with no comment: COSMOS's [homing_override] picks the axes from G28's raw text, which includes a
+	// trailing comment, so "G28 ;home" homes nothing there and the first move fails with "Must home axis first".
+	[start appendFormat:@"M140 S%d\nG90\nM83\nG28\n%@", bed, cosmos ? @"" : @"M729 ;clean nozzle\n"];
 	if (cosmos && pr.caseLedName) [start appendFormat:@"SET_LED LED=%@ WHITE=1\n", pr.caseLedName];
 	if (bed > 0) [start appendFormat:@"M190 S%d\n", bed];
 	if (cosmos) [start appendFormat:@"M109 S%d\n", nozzle];
