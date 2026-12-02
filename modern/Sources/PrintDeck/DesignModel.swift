@@ -25,6 +25,10 @@ final class DesignModel {
     var alert: (title: String, message: String)?
     /// Send to slicer's result.
     var exported: URL?
+    /// Tinkercad-style sizes beside the selection while a Select handle is dragged.
+    var labels: [CanvasLabel] = []
+    /// A tapped Select handle asking for its number (DesignView shows the prompt).
+    var valueRequest: DesignPrompt?
     /// Bumped whenever shapes move, so the inspector's numbers refresh during drags.
     var revision = 0
 
@@ -32,6 +36,7 @@ final class DesignModel {
     var snap: Float { didSet { canvas.snap = snap; UserDefaults.standard.set(snap, forKey: "PDDesignSnap") } }
     var multiSelect = false { didSet { canvas.multiSelect = multiSelect } }
     var uniformScale: Bool { didSet { canvas.uniformScale = uniformScale; UserDefaults.standard.set(uniformScale, forKey: "PDDesignUniformScale") } }
+    var fromCentre: Bool { didSet { canvas.fromCentre = fromCentre; UserDefaults.standard.set(fromCentre, forKey: "PDDesignFromCentre") } }
     var turnStep: Float = 15
     private var nextColor = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -41,6 +46,8 @@ final class DesignModel {
         gizmo = d.integer(forKey: "PDDesignGizmo")
         snap = d.object(forKey: "PDDesignSnap") == nil ? 1 : d.float(forKey: "PDDesignSnap")
         uniformScale = d.bool(forKey: "PDDesignUniformScale")
+        fromCentre = d.bool(forKey: "PDDesignFromCentre")
+        canvas.fromCentre = fromCentre
         canvas.gizmo = gizmo
         canvas.snap = snap
         canvas.uniformScale = uniformScale
@@ -53,6 +60,8 @@ final class DesignModel {
             if done { scheduleSave() }
         }
         canvas.readoutChanged = { [weak self] t in self?.readout = t }
+        canvas.labelsChanged = { [weak self] l in self?.labels = l }
+        canvas.handleTapped = { [weak self] kind, axis in self?.valueRequest = kind == 0 ? .size(axis) : .position(axis) }
         Self.installTestHouse()
         let last = d.string(forKey: "PDDesignLast")
         if let last, Design.savedNames().contains(last) { open(last) } else { newDesign() }
@@ -432,6 +441,8 @@ final class DesignModel {
     }
 
     func setHole(_ hole: Bool) { edit { $0.hole = hole } }
+    var selectionLocked: Bool { selected.contains(where: \.locked) }
+    func setLocked(_ on: Bool) { edit { $0.locked = on } }
     func setColor(_ c: UInt32) { edit { $0.color = c; $0.hole = false } }
 
     func duplicate() {
