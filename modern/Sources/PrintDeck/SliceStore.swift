@@ -17,6 +17,15 @@ final class SliceStore {
     var error: String?
     /// The editor whose Save as… is asking for a name.
     var presetToSave: String?
+    // Check tab: the model report and advice, Claude's advice, and the beta simulations of the last slice.
+    private(set) var report: MeshReport?
+    private(set) var advice: [SliceAdvice] = []
+    private(set) var claude: SliceAdvisor.Answer?
+    private(set) var claudeBusy = false
+    var claudeError: String?
+    private(set) var printCheck: PrintCheck.Report?
+    private(set) var strength: StrengthTest.Report?
+    @ObservationIgnored private var reportKey = ""
     @ObservationIgnored private var cancel: SliceCancel?
     @ObservationIgnored private var signatureCache: (Int, String)?
 
@@ -194,11 +203,72 @@ final class SliceStore {
                 guard cancel === c else { return }
                 result = res
                 toolpath = tp
+                strength = nil
+                runPrintCheck()
             case .failure(let e):
                 if !(e is CancellationError) { error = e.localizedDescription }
             }
             progress = nil
             cancel = nil
+        }
+    }
+
+    // MARK: Check
+
+    /// The model report and rule advice, remade when the model, placement or settings changed.
+    func refreshCheck() {
+        guard let m = model else { report = nil; advice = []; return }
+        let key = signature
+        guard key != reportKey else { return }
+        reportKey = key
+        let angle = SliceSettings.number("supportAngle")
+        Task {
+            let r = await Task.detached { SliceCheck.report(m, supportAngle: angle) }.value
+            guard reportKey == key else { return }
+            report = r
+            advice = SliceAdvisor.rules(r, SliceSettings.current)
+        }
+    }
+
+    /// Applies one suggestion (and redoes the advice).
+    func apply(_ a: SliceAdvice) {
+        guard let k = a.key, let v = a.value else { return }
+        set(.number(v), for: k)
+        claude?.suggestions.removeAll { $0.key == k }
+        refreshCheck()
+    }
+
+    func askClaude() {
+        guard let r = report, !claudeBusy else { return }
+        claudeBusy = true
+        claudeError = nil
+        let body = SliceAdvisor.requestBody(report: r, settings: SliceSettings.current, rules: advice, modelName: model?.name ?? "Model")
+        Task {
+            do {
+                let text = try await AIService.shared.claude(body)
+                claude = try SliceAdvisor.parse(text, current: SliceSettings.current)
+            } catch {
+                claudeError = error.localizedDescription
+            }
+            claudeBusy = false
+        }
+    }
+
+    /// Will it print? for the current slice.
+    private func runPrintCheck() {
+        guard let tp = toolpath, let res = result, let m = model else { printCheck = nil; return }
+        let s = SliceSettings.current, angle = SliceSettings.number("supportAngle")
+        Task {
+            let rep = await Task.detached { PrintCheck.run(tp, report: SliceCheck.report(m, supportAngle: angle), settings: s, grams: res.grams, seconds: res.seconds) }.value
+            if result?.signature == res.signature { printCheck = rep }
+        }
+    }
+
+    func runStrength(_ load: StrengthTest.Load, newtons: Double, angle: Double) {
+        guard let tp = toolpath else { return }
+        let lw = Float(SliceSettings.number("lineWidth")), mat = SliceSettings.string("material")
+        Task {
+            strength = await Task.detached { StrengthTest.run(tp, lineWidth: lw, material: mat, load: load, newtons: Float(newtons), angle: Float(angle)) }.value
         }
     }
 

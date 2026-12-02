@@ -37,6 +37,12 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
   (about 3 MB/s).
 - **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
   open).
+- **AI (Claude):** on the Design page, *Describe it* turns a sentence into an editable model made of the page's own
+  shapes (and *Change it* revises it). On the Slice page, the Check tab gives advice from rules and from Claude, applied
+  with one tap. Claude is asked from the phone with your own API key (typed in AI settings and kept in the Keychain),
+  or through the printer's AI relay (`tools/ai-relay`). No model runs on the phone or on your computer.
+- **Slice extras:** speeds follow the layer height (capped to the hotend's flow), smart tree-style supports (beta),
+  and two beta checks of a slice: *Will it print?* and a *Strength test*. Both are estimates, not to be fully trusted.
 
 See [ROADMAP.md](ROADMAP.md) for what's next.
 

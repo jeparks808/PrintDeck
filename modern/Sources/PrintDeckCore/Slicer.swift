@@ -234,7 +234,8 @@ public enum Slicer {
             set("raftSurfaceLineSpacing", um(lw)); set("raftSurfaceSpeed", 30); set("raftFanSpeed", 0)
         }
 
-        let support = Int(V("support"))
+        let smart = V("smartSupports") > 0
+        let support = smart ? 0 : Int(V("support"))
         set("supportAngle", support != 0 ? r(V("supportAngle")) : -1)
         set("supportEverywhere", support == 2 ? 1 : 0)
         set("supportType", r(V("supportPattern")))
@@ -242,12 +243,14 @@ public enum Slicer {
         set("supportXYDistance", um(V("supportXY")))
         set("supportZDistance", um(V("supportGap")))
 
-        set("printSpeed", r(V("printSpeed")))
-        set("inset0Speed", r(V("outerWallSpeed")))
-        set("insetXSpeed", r(V("innerWallSpeed")))
-        set("infillSpeed", r(V("infillSpeed")))
-        set("skinSpeed", r(V("skinSpeed")))
-        set("initialLayerSpeed", r(V("firstLayerSpeed")))
+        // Speeds follow the layer height: capped (and maybe raised) to the hotend's flow (SpeedPlan).
+        let sp = SpeedPlan.effective(s)
+        set("printSpeed", r(sp["printSpeed"]!))
+        set("inset0Speed", r(sp["outerWallSpeed"]!))
+        set("insetXSpeed", r(sp["innerWallSpeed"]!))
+        set("infillSpeed", r(sp["infillSpeed"]!))
+        set("skinSpeed", r(sp["skinSpeed"]!))
+        set("initialLayerSpeed", r(sp["firstLayerSpeed"]!))
         set("initialSpeedupLayers", r(V("slowLayers")))
         set("moveSpeed", r(V("travelSpeed")))
 
@@ -267,7 +270,8 @@ public enum Slicer {
         set("retractionZHop", retract ? um(V("zHop")) : 0)
 
         set("enableCombing", r(V("combing")))
-        set("fixHorrible", r(V("repair")) | (model.source.hasSuffix(" (design).stl") ? 1 : 0))
+        // Overlapping solids (Design exports, smart supports) need their outlines joined.
+        set("fixHorrible", r(V("repair")) | (model.source.hasSuffix(" (design).stl") || smart ? 1 : 0))
         set("posx", 128000)
         set("posy", 128000)
         set("autoCenter", 1)
@@ -328,16 +332,30 @@ public enum Slicer {
     }
 
     /// Slices a model with these settings (any thread; one at a time). Throws a DesignError with a readable message.
+    private static let sliceLock = NSLock()
+
     public static func slice(_ model: SliceModel, settings s: [String: SliceValue], printer: SlicePrinter,
                              cancel: SliceCancel, progress: @escaping @Sendable (SliceProgress) -> Void) throws -> SliceResult {
         guard model.fits else { throw DesignError("The model doesn't fit on the bed.") }
+        // CuraEngine and the work folder are shared: one slice at a time.
+        sliceLock.lock()
+        defer { sliceLock.unlock() }
         let t0 = Date()
         let dir = workDirectory
         let stl = dir.appendingPathComponent("input.stl"), cfg = dir.appendingPathComponent("job.cfg"), raw = dir.appendingPathComponent("raw.gcode")
         let signature = Self.signature(model)
         progress(SliceProgress(fraction: 0, phase: "Preparing"))
         do {
-            try ModelFile.writeSTL(model.placedTriangles(), to: stl)
+            var tris = model.placedTriangles()
+            if (s["smartSupports"]?.double ?? 0) > 0 {
+                progress(SliceProgress(fraction: 0, phase: "Building smart supports"))
+                let lh = Float(s["layerHeight"]?.double ?? 0.2)
+                let sup = SmartSupports.build(tris, angle: s["supportAngle"]?.double ?? 50,
+                                              gap: max(lh * 1.5, Float(s["supportGap"]?.double ?? 0.2) + lh),
+                                              spacing: Float(s["smartSpacing"]?.double ?? 4), tipDiameter: Float(s["smartTip"]?.double ?? 1))
+                tris += sup.tris
+            }
+            try ModelFile.writeSTL(tris, to: stl)
             try configText(s, model: model, printer: printer, activeSlot: FilamentSlots.activeSlot).write(to: cfg, atomically: true, encoding: .utf8)
         } catch { throw DesignError("Couldn't write the slicer's input files.") }
         try? FileManager.default.removeItem(at: raw)

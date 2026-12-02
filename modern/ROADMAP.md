@@ -104,6 +104,26 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] E9. Shape generators: star, heart, twisted prism (vase), spring, bent pipe, each with its settings.
 - [x] E10. On-canvas Align and Mirror (dots and arrows on the selection, as in Tinkercad).
 
+### F. AI and print analysis (beyond legacy)
+Claude runs from the phone with the user's own API key (typed in the app, kept in the Keychain), or through the
+printer's AI relay (port 8092) when it is running. Nothing runs a local model on the Linux PC.
+- [x] F1. Describe it, get it (Design): type what you want, Claude builds it from the Design page's own shapes
+      (boxes, cylinders, holes…) as an editable group, placed on the plate or the workplane. "Change it" sends the
+      current shapes back with a new instruction.
+- [x] F2. Slice check (Slice): a geometry report for the placed model (overhangs, bridges, thin walls, tall and
+      narrow parts, first-layer contact), with rule-based advice that works offline; "Ask Claude" sends the report and
+      settings and returns suggested changes (support type, speeds, walls, adhesion…), each applied with one tap.
+- [x] F3. Speeds follow layer height: speeds are capped (and optionally raised) to the hotend's maximum volumetric
+      flow for the layer height and line width, per material.
+- [x] F4. Smart supports (beta): tree-style supports generated from the overhangs of the mesh, merged into branches,
+      with tips that touch the part lightly; Claude can suggest where and how dense.
+- [x] F5. Strength test (beta, not to be fully trusted): loads the sliced toolpath layer by layer (real walls and
+      infill), applies a push, pull or weight, and shows the weakest layer and a safety factor; layer lines are
+      treated as weaker than the lines themselves.
+- [x] F6. Will it print? (beta, not to be fully trusted): a success score from the slice (unsupported overhangs,
+      tipping, first-layer contact, thin towers, cooling, warping by material), with what to change.
+- [x] F7. Design library icons and descriptions match the shapes they add.
+
 ### D. Printers and connection
 - [ ] D1. SDCP (stock and OpenCentauri firmware): websocket status and commands, camera on port 3031, files and
       history, so the app works on a Centauri Carbon without COSMOS.

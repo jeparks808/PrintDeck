@@ -15,10 +15,15 @@ struct SliceView: View {
             Picker("", selection: $tab) {
                 Text("Prepare").tag(0)
                 Text("Preview").tag(1)
+                Text("Check").tag(2)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal).padding(.vertical, 8)
-            if tab == 0 { SlicePrepare() } else { SlicePreview() }
+            switch tab {
+            case 0: SlicePrepare()
+            case 1: SlicePreview()
+            default: SliceCheckView()
+            }
             SliceBar(showPreview: { tab = 1 })
         }
         .navigationTitle("Slice")

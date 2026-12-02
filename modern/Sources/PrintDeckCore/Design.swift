@@ -403,7 +403,7 @@ public enum DesignParts {
     public static func title(_ t: String) -> String {
         if t.hasPrefix("shape.") { return DesignShape.title(forKind: String(t.dropFirst(6))) + " options" }
         return ["bolt": "Bolt", "nut": "Nut", "threadedHole": "Threaded hole", "screwHole": "Screw hole",
-                "edgeHole": "Rounded hole", "roundedBox": "Rounded box", "roundedCylinder": "Rounded cylinder",
+                "edgeHole": "Rounded-rim hole", "roundedBox": "Rounded box", "roundedCylinder": "Rounded cylinder",
                 "gear": "Gear"][t] ?? Generators.title(t) ?? t
     }
 
