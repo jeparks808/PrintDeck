@@ -7,11 +7,20 @@
 > **Work in progress: stage 1 (monitor and control).** A new SwiftUI app for iOS / iPadOS 17 and later. It's built on
 > **Linux** with [xtool](https://github.com/xtool-org/xtool); no Mac is needed.
 
-It talks to Klipper printers through **Moonraker**, such as the Centauri Carbon running OpenCentauri **COSMOS**.
-Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is planned.
+It talks to Klipper printers through **Moonraker**, such as the Centauri Carbon running OpenCentauri **COSMOS**, and to
+the Centauri Carbon on Elegoo's own firmware (stock or OpenCentauri patched) through **SDCP**, its websocket protocol.
+It finds out which one answers at an address by itself. SDCP is tested against the simulator (`sim/printdeck_sim.py`)
+so far, not yet on the real printer.
 
 ## What works so far
-- **Connect** by typing the printer's address. Automatic discovery needs Apple's multicast entitlement, so it comes later.
+- **Connect** by typing the printer's address, or **Find printers on this Wi-Fi**: Elegoo printers answer SDCP's UDP
+  discovery and Moonraker printers answer on port 80 or 7125. (iOS only lets apps broadcast with a special entitlement,
+  so PrintDeck asks every address on the local network instead.)
+- **Elegoo firmware (SDCP):** status, camera, CANVAS slots (with nozzle ranges and auto-refill), files with pictures
+  and details, history, upload with progress, print, pause / resume / stop, temperatures, fans, speed, light, jog and
+  home, and the motor drivers' status. Before every print, **Print options** offers the printer's own start-screen
+  choices (plate type, time-lapse, level the bed first), remembered. Pages hide what the firmware can't do (Z offset,
+  motors off, restart, rename, the printer screen mirror).
 - **Dashboard:** the live camera (MJPEG), the current job with progress, layer, elapsed time, time left and finish
   time, Pause / Resume / Cancel (Cancel asks first), and nozzle / bed / chamber temperatures with a one-minute graph.
   Tap the nozzle or bed to set a target. There are also the part, aux and case fans, the case light, and print speed
@@ -19,8 +28,12 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
 - **Temperatures:** a page with a graph per heater and a colour key, styled like the iPad app.
 - **CANVAS:** a card with the filament slots and their spool colours.
 - **Bed mesh:** the probed mesh in 2D and 3D, drawn on the Centauri Carbon's real plate with Front / Back / Left /
-  Right marked.
+  Right marked. On Elegoo's firmware, which can't send its mesh, it comes from the meshbridge helper on the printer
+  (`legacy/tools/install-meshbridge.sh`), a pasted mesh (a `[bed_mesh]` block, `BED_MESH_OUTPUT` or JSON), or the last
+  one fetched; there's also a demo mesh. It reloads by itself after the printer levels the bed.
 - **Files:** the printer's G-code, with the slicer details and thumbnail, and **Print this file** (it asks first).
+  When the printer has no picture of a file (Elegoo's firmware only keeps pictures of files it has printed), the one the
+  slicer put in the G-code header is used; pictures of dark filament are brightened, and all are cached on the phone.
 - **Move / Home:** the head's position and which axes are homed, jog X / Y / Z with a choice of step, Home All / X / Y / Z,
   Z offset in 0.02 mm steps (also during a print), Preheat PLA or PETG, Cool down, Motors off, and Restart firmware
   when Klipper is down. The same commands the iPad app sends.
@@ -41,17 +54,22 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
   shapes (and *Change it* revises it). On the Slice page, the Check tab gives advice from rules and from Claude, applied
   with one tap. Claude is asked from the phone with your own API key (typed in AI settings and kept in the Keychain),
   or through the printer's AI relay (`tools/ai-relay`). No model runs on the phone or on your computer.
+- **Slice copies:** the Copies tool puts up to 64 copies of the model on the plate, in rows with a gap you choose,
+  moved, turned and scaled together; **Fill the plate** picks the most that fit.
 - **Slice extras:** speeds follow the layer height (capped to the hotend's flow), smart tree-style supports (beta),
   and two beta checks of a slice: *Will it print?* and a *Strength test*. Both are estimates, not to be fully trusted.
 
 See [ROADMAP.md](ROADMAP.md) for what's next.
 
 ## Layout
-- `Sources/PrintDeckCore`: printer communication and models (`MoonrakerClient`, `PrinterSnapshot`, MJPEG splitter).
+- `Sources/PrintDeckCore`: printer communication and models (`PrinterClient` with `MoonrakerClient` and `SDCPClient`,
+  `PrinterDiscovery`, `PrinterSnapshot`, MJPEG splitter, the slicer and design code).
   It has no UI, and it builds and is tested on Linux.
 - `Sources/PrintDeck`: the SwiftUI app (iOS only; wrapped in `#if os(iOS)` so the package builds on Linux).
-- `Sources/pdcli`: a read-only command-line check against a real printer.
-- `Tests/PrintDeckCoreTests`: tests using replies saved from a real Centauri Carbon running COSMOS.
+- `Sources/pdcli`: a command-line check against a printer: status, files, history, `discover`, and (only against the
+  simulator on 127.0.0.1) `exercise`, which runs every command.
+- `Tests/PrintDeckCoreTests`: tests using replies saved from a real Centauri Carbon running COSMOS, and SDCP replies
+  in the shape the printer sends.
 
 ## Building on Linux
 One-time setup: install Swift 6.4 (for example with [swiftly](https://www.swift.org/install/linux/)) and
@@ -62,6 +80,7 @@ it at `Xcode.xip`).
 cd modern
 swift test                                    # core tests, on Linux
 swift run pdcli 192.168.0.185                 # read the printer's status
+swift run pdcli discover                      # find printers on the network
 xtool dev                                     # build, sign and install on the connected iPhone / iPad
 ```
 

@@ -89,7 +89,8 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
       toolbar (Move, Rotate, Scale, Lay on face, Auto-orient, Centre, Reset) with exact X / Y, turn, tips and 45° leans,
       scale % or W / D / H in mm (locked or stretched), fit to the plate; red when off the plate; views (top, front,
       side, fit). Preview gets Orca's vertical layer slider with ▲▼, a slider through the moves of a layer, and a legend.
-- [ ] C10. More than one model on the plate (arrange, copies).
+- [x] C10. Copies on the plate (1–64, in rows with a gap, Fill the plate, Arrange), sliced together. The iPad has one
+      model per plate; different models on one plate would be a further step.
 
 ### E. Design page: Tinkercad ideas (from the user's Tinkercad screenshots)
 - [x] E1. Select tool does everything by hand: white corner handles size the footprint, black edge handles stretch
@@ -131,12 +132,15 @@ printer's AI relay (port 8092) when it is running. Nothing runs a local model on
 - [x] F7. Design library icons and descriptions match the shapes they add.
 
 ### D. Printers and connection
-- [ ] D1. SDCP (stock and OpenCentauri firmware): websocket status and commands, camera on port 3031, files and
-      history, so the app works on a Centauri Carbon without COSMOS.
-- [ ] D2. Find the printer on the network (UDP discovery for SDCP, and Moonraker), as well as typing an address.
-- [ ] D3. Print options for SDCP printers (plate type, time-lapse, auto levelling), remembered.
-- [ ] D4. Bed mesh on SDCP printers: the meshbridge helper and pasting a mesh.
-- [ ] D5. 3D preview while an SDCP printer is busy: wait and retry.
+- [x] D1. SDCP (stock and OpenCentauri firmware): websocket status and commands, camera on port 3031, files and
+      history, so the app works on a Centauri Carbon without COSMOS. Tested against the simulator; not yet on the real
+      printer.
+- [x] D2. Find the printer on the network (UDP discovery for SDCP, and Moonraker), as well as typing an address.
+- [x] D3. Print options for SDCP printers (plate type, time-lapse, auto levelling), remembered.
+- [x] D4. Bed mesh on SDCP printers: the meshbridge helper, pasting a mesh, the last one fetched, and a demo mesh.
+- [x] D5. 3D preview while an SDCP printer is busy: wait and retry.
+- [x] D6. Smaller gaps found on a second pass through legacy: file pictures from the G-code header (brightened when
+      dark), motor driver status on SDCP, and `printdeck://slice?model=&copies=&set=&go=1`.
 
 ## Beyond the iPad app
 - Upload STL files (G-code upload is in batch 2), and the share sheet.
