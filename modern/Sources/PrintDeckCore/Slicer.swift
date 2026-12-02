@@ -380,7 +380,7 @@ public enum Slicer {
         let grams = box.filament * .pi * rad * rad / 1000 * density
         let name = "ECC_\(fmt(s["nozzle"]?.double ?? 0.6))_\(safeName(model.name))_\(material)_\(String(format: "%.2f", s["layerHeight"]?.double ?? 0))_\(timeTag(box.printSecs)).gcode"
         let final = dir.appendingPathComponent(name)
-        for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.pathExtension == "gcode" && old != raw {
+        for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.pathExtension == "gcode" && old.lastPathComponent != raw.lastPathComponent {   // by name: iOS lists /private/var for /var
             try? FileManager.default.removeItem(at: old)
         }
         let layers = try wrap(raw, into: final, model: model, settings: s, seconds: box.printSecs, filament: box.filament, grams: grams)
