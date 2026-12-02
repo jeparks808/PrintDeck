@@ -198,7 +198,9 @@ Slice models **on the iPad** and send them to the printer. Open it with **Slice�
 - **Prepare / Preview** tabs. Preview shows the result in the filament colour (or by line type, or by height,
   with Orca's line-type legend), a vertical layer slider and the totals.
 - **Slice plate** shows progress by phase, then layers, print time, filament and grams. The result is marked
-  stale when the model or the settings change.
+  stale when the model or the settings change. Slicing and uploading carry on if you go back to the dashboard: the
+  Files card's **Slice…** button shows **Slicing 45%** or **Sending 45%** with a small bar, and the Slice page
+  comes back by itself when slicing ends.
 - **Print plate** opens **Print options**, the choices the printer's own start screen offers: **plate type**
   (Textured PEI or Smooth PEI), **time-lapse** and **auto bed levelling** (remembered for next time; sent in
   `Cmd 128`), then **Print** (upload and start) or **Upload only**. On COSMOS the options are ignored. Files are
@@ -316,7 +318,11 @@ Open it from the **Design** card (or `printdeck://design[?name=<design>]`).
 - **Designs** saves as you go (`Documents/PrintDeck/Designs/<name>.pddesign`, a binary plist); the Designs menu
   has New, Open…, Duplicate, Rename and Delete. Undo/Redo keep the last 40 steps.
 - **Send to slicer** writes the solids' union as `<name> (design).stl` with your STLs and opens it on the Slice
-  page (it warns about holes that aren't grouped with anything).
+  page (it warns about holes that aren't grouped with anything). Combining big designs (threaded parts) can take
+  minutes on an iPad 1: a progress bar shows how far along it is, and you can go back to the dashboard meanwhile.
+  The Design card shows the same bar, and the Slice page opens by itself when the model is ready.
+- `tools/install-test-models.sh <ipad>` puts a test design on the iPad, **Test - house** (basic shapes that combine
+  in a couple of seconds and slice in under a minute), for trying Send to slicer and slicing.
 ## Bed mesh
 A rotatable 3D height map of the bed, with hints for tramming the **4 spring-loaded corner screws**. It is drawn to
 scale on the Centauri Carbon's real plate (outline from `PDBedShape.h`, plus the 256 mm printable square). The probed

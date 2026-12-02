@@ -1021,6 +1021,10 @@ static BOOL PDHasUnstoredGroup(NSArray *shapes) {
 }
 
 - (NSString *)exportSTL:(NSString **)error looseHoles:(int *)looseHoles {
+	return [self exportSTL:error looseHoles:looseHoles progress:nil];
+}
+
+- (NSString *)exportSTL:(NSString **)error looseHoles:(int *)looseHoles progress:(void (^)(float))progress {
 	NSMutableArray *solids = [NSMutableArray array];
 	int holes = 0;
 	for (PDShape *s in self.shapes) { if (s.hole) holes++; else [solids addObject:s]; }
@@ -1028,7 +1032,10 @@ static BOOL PDHasUnstoredGroup(NSArray *shapes) {
 	if (![solids count]) { if (error) *error = @"There are no solid shapes to slice."; return nil; }
 	PDCSGMesh m = {0};
 	if ([solids count] == 1) m.tris = [[solids objectAtIndex:0] newWorldTriangles:&m.count];
-	else if (![PDShape combine:solids into:&m hole:NULL]) { if (error) *error = @"Couldn't combine the shapes."; return nil; }
+	else if (![PDShape combine:solids into:&m hole:NULL progress:progress ? ^(float f, int step, int steps) { progress(f); } : nil]) {
+		if (error) *error = @"Couldn't combine the shapes.";
+		return nil;
+	}
 	if (!m.tris || !m.count) { free(m.tris); if (error) *error = @"The design is empty."; return nil; }
 	NSString *safe = [[self.name stringByReplacingOccurrencesOfString:@"/" withString:@"-"] stringByReplacingOccurrencesOfString:@":" withString:@"-"];
 	NSString *path = [[PDSlicer libraryDirectory] stringByAppendingPathComponent:[safe stringByAppendingString:@" (design).stl"]];
@@ -1039,3 +1046,63 @@ static BOOL PDHasUnstoredGroup(NSArray *shapes) {
 }
 
 @end
+
+NSString *const PDDesignExportNotification = @"PDDesignExportNotification";
+
+@interface PDDesignExport ()
+@property (nonatomic, readwrite) BOOL running;
+@property (nonatomic, readwrite) float progress;
+@property (nonatomic, readwrite, copy) NSString *name, *path, *error;
+@end
+
+@implementation PDDesignExport
+
++ (PDDesignExport *)shared {
+	static PDDesignExport *e;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ e = [[PDDesignExport alloc] init]; });
+	return e;
+}
+
+- (void)post { [[NSNotificationCenter defaultCenter] postNotificationName:PDDesignExportNotification object:self]; }
+
+- (BOOL)start:(PDDesign *)design {
+	if (self.running) return NO;
+	PDDesign *d = [[PDDesign alloc] init];   // a copy: the Design page can keep editing, or close
+	d.name = design.name;
+	d.shapes = [[NSArray alloc] initWithArray:design.shapes copyItems:YES];
+	self.running = YES;
+	self.progress = 0;
+	self.name = d.name;
+	self.path = nil;
+	self.error = nil;
+	[self post];
+	__block CFAbsoluteTime lastPost = 0;
+	void (^progress)(float) = ^(float f) {   // CSG thread: at most ten updates a second reach the screen
+		CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+		if (now - lastPost < 0.1 && f < 1) return;
+		lastPost = now;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (!self.running) return;
+			self.progress = f;
+			[self post];
+		});
+	};
+	// Low priority: the iPad 1 has one core, and at the default priority the dashboard (camera, progress) hardly redraws.
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+		NSString *err = nil;
+		int loose = 0;
+		NSString *path = [d exportSTL:&err looseHoles:&loose progress:progress];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			self.running = NO;
+			self.progress = 1;
+			self.path = path;
+			self.error = path ? nil : (err ?: @"The model couldn't be made.");
+			[self post];
+		});
+	});
+	return YES;
+}
+
+@end
+

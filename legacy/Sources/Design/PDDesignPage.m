@@ -1033,9 +1033,13 @@ static UIImage *PDSwatchImage(PDShape *s) {
 		if (![saved containsObject:last]) last = [saved count] ? [saved objectAtIndex:0] : nil;
 		if (last) [self openDesignNamed:last];
 		else [self newDesign];
+		[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(exportChanged) name:PDDesignExportNotification object:nil];
+		[self exportChanged];
 	}
 	return self;
 }
+
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
 - (UILabel *)caption:(NSString *)t {
 	UILabel *l = PDLabel([UIFont boldSystemFontOfSize:11], PD_FAINT);
@@ -1305,6 +1309,12 @@ static UIImage *PDSwatchImage(PDShape *s) {
 }
 
 - (void)setBusy:(BOOL)busy message:(NSString *)msg {
+	PDDesignExport *e = [PDDesignExport shared];
+	if (!busy && e.running) {   // Send to slicer is still going (it runs on when the page closes and reopens)
+		busy = YES;
+		msg = [self exportMessage];
+		self.canvas.progress = e.progress;
+	} else if (!busy) self.canvas.progress = -1;
 	self.busy = busy;
 	self.canvas.message = msg;
 	self.canvas.userInteractionEnabled = !busy;
@@ -2109,18 +2119,24 @@ static NSArray *PDSortedAlong(NSArray *shapes, int axis) {
 - (void)exportAndSend {
 	PDDesign *d = [[PDDesign alloc] init];
 	d.name = self.design.name;
-	d.shapes = [[NSArray alloc] initWithArray:self.shapes copyItems:YES];
-	[self setBusy:YES message:@"Preparing the model…"];
-	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-		NSString *err = nil;
-		int loose = 0;
-		NSString *path = [d exportSTL:&err looseHoles:&loose];
-		dispatch_async(dispatch_get_main_queue(), ^{
-			[self setBusy:NO message:nil];
-			if (!path) { [[[UIAlertView alloc] initWithTitle:@"Couldn't export" message:err delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show]; return; }
-			if (self.sliceHandler) self.sliceHandler(path);
-		});
-	});
+	d.shapes = self.shapes;
+	[[PDDesignExport shared] start:d];   // the dashboard opens the Slice page when it's done
+}
+
+- (NSString *)exportMessage {
+	return [NSString stringWithFormat:@"Sending to the slicer…  %.0f%%", [PDDesignExport shared].progress * 100];
+}
+
+// Send to slicer's progress, on the canvas's bar.
+- (void)exportChanged {
+	PDDesignExport *e = [PDDesignExport shared];
+	if (e.running) {
+		self.busy = YES;
+		self.canvas.message = [self exportMessage];
+		self.canvas.progress = e.progress;
+		self.canvas.userInteractionEnabled = NO;
+		[self update];
+	} else if (self.busy && self.canvas.progress >= 0) [self setBusy:NO message:nil];
 }
 
 @end
