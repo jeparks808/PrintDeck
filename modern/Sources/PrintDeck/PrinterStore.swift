@@ -62,12 +62,22 @@ final class PrinterStore {
         designModel = d
         return d
     }
+    /// The Slice page's model, settings and slice, made on first use and kept while the app runs.
+    @ObservationIgnored private var sliceStore: SliceStore?
+    var slice: SliceStore {
+        if let s = sliceStore { return s }
+        let s = SliceStore()
+        sliceStore = s
+        return s
+    }
+    /// A model for the Slice page to load (Design's Send to slicer).
+    var pendingSlice: URL?
     /// A model file opened in PrintDeck from another app, for the Design page to bring in.
     var pendingModel: URL?
     /// A design to open (printdeck://design?name=…).
     var pendingDesign: String?
 
-    /// Opens a `printdeck://` link: page?name=camera|screen|move|files|history|mesh|temperatures|canvas|design,
+    /// Opens a `printdeck://` link: page?name=camera|screen|move|files|history|mesh|temperatures|canvas|design|slice, slice,
     /// design[?name=<design>], file?path=<file>, toolpath?path=<file>[&live=1]; or an STL / OBJ file (to Design).
     func open(_ url: URL) {
         if url.isFileURL {   // an STL or OBJ shared to PrintDeck ("Open in", the share sheet, Files)
@@ -101,9 +111,11 @@ final class PrinterStore {
             case "temperatures", "temps": .temperatures
             case "canvas": .canvas
             case "design": .design
+            case "slice", "slicer": .slice
             default: nil
             }
         case "mesh": route = .bedMesh
+        case "slice": route = .slice
         case "design":
             pendingDesign = arg("name")
             route = .design

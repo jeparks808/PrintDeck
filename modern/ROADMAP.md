@@ -67,22 +67,22 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] B9. Designs: autosave, New / Open / Duplicate / Rename / Delete, undo / redo (40 steps). Same `.pddesign`
       format as the iPad, so designs move between the apps.
 - [x] B10. Models…: import STL / OBJ (Files app, share sheet, a link), handy models, saved parts; Save part….
-- [x] B11. Send to slicer (the solids' union as an STL, with progress, carrying on in the background). Until the
-      Slice page (C) lands, it offers the STL to share / open in another slicer.
+- [x] B11. Send to slicer (the solids' union as an STL, with progress, carrying on in the background), then
+      Slice it opens it on the Slice page (or share / open it in another slicer).
 - [x] B12. Test - house design built in.
 
 ### C. Slice page (on the phone)
-- [ ] C1. Slicing engine on iOS: CuraEngine 15.04 (with PrintDeck's patch) linked into the app as a library,
+- [x] C1. Slicing engine on iOS: CuraEngine 15.04 (with PrintDeck's patch) linked into the app as a library,
       since iOS can't run a separate program.
-- [ ] C2. Model: built-in test shapes, STLs from the Files app / share sheet / "Open in", swipe to delete.
-- [ ] C3. Placement: turn, tip, scale, reset; red when it doesn't fit the bed.
-- [ ] C4. Presets: ElegooSlicer's Centauri Carbon printer / filament / process profiles, Save as…, "(modified)".
-- [ ] C5. Filament slots (CANVAS): four rows with colour and preset, From CANVAS, print slot, flushing volumes
+- [x] C2. Model: built-in test shapes, STLs from the Files app / share sheet / "Open in", swipe to delete.
+- [x] C3. Placement: turn, tip, scale, reset; red when it doesn't fit the bed.
+- [x] C4. Presets: ElegooSlicer's Centauri Carbon printer / filament / process profiles, Save as…, "(modified)".
+- [x] C5. Filament slots (CANVAS): four rows with colour and preset, From CANVAS, print slot, flushing volumes
       with Calculate from colours.
-- [ ] C6. Settings: every CuraEngine setting under Quality / Strength / Speed / Support / Others, Filament /
+- [x] C6. Settings: every CuraEngine setting under Quality / Strength / Speed / Support / Others, Filament /
       Cooling, Extruder, with Advanced.
-- [ ] C7. Prepare / Preview tabs, Slice plate with progress by phase, totals; stale marker.
-- [ ] C8. Print plate / Upload only, ElegooSlicer-style file name, header and 144 × 144 thumbnail; slicing carries
+- [x] C7. Prepare / Preview tabs, Slice plate with progress by phase, totals; stale marker.
+- [x] C8. Print plate / Upload only, ElegooSlicer-style file name, header and 144 × 144 thumbnail; slicing carries
       on in the background with progress on the dashboard.
 
 ### D. Printers and connection

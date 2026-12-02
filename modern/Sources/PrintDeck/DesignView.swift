@@ -87,7 +87,11 @@ struct DesignView: View {
             Text("\(n) hole\(n == 1 ? " isn't" : "s aren't") grouped with anything, so \(n == 1 ? "it won't" : "they won't") cut. Select a hole and the shapes it should cut, then Group.")
         }
         .sheet(item: Binding(get: { m.exported.map(ExportedFile.init) }, set: { if $0 == nil { m.exported = nil } })) { f in
-            ExportDone(url: f.url) { m.exported = nil }
+            ExportDone(url: f.url, done: { m.exported = nil }, slice: {
+                m.exported = nil
+                store.pendingSlice = f.url
+                store.navPath.append(Route.slice)
+            })
                 .presentationDetents([.medium])
         }
     }
@@ -653,14 +657,17 @@ private struct PickShapes: View {
 private struct ExportDone: View {
     let url: URL
     let done: () -> Void
+    let slice: () -> Void
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
             Text("Ready to slice").font(.title3.bold())
             Text("\(url.lastPathComponent) is in Files › On My iPhone › PrintDeck › PrintDeck.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            ShareLink(item: url) { Label("Share or open in a slicer", systemImage: "square.and.arrow.up") }
+            Button("Slice it", systemImage: "square.3.layers.3d", action: slice)
                 .buttonStyle(.borderedProminent)
+            ShareLink(item: url) { Label("Share or open in another slicer", systemImage: "square.and.arrow.up") }
+                .buttonStyle(.bordered)
             Button("Done", action: done)
         }
         .padding()
