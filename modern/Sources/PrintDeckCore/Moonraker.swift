@@ -291,6 +291,99 @@ public struct MoonrakerClient: Sendable {
         return m
     }
 
+    // MARK: History
+
+    /// The newest jobs first.
+    public func history(limit: Int = 50) async throws -> [HistoryJob] {
+        let r = try await call("GET", "/server/history/list", [URLQueryItem(name: "limit", value: String(limit)),
+                                                              URLQueryItem(name: "order", value: "desc")])
+        return Self.history(from: J.dict(r) ?? [:])
+    }
+
+    public static func history(from r: [String: Any]) -> [HistoryJob] {
+        (J.array(r, "jobs") ?? []).compactMap { item -> HistoryJob? in
+            guard let d = J.dict(item), let file = J.string(d, "filename") else { return nil }
+            let thumbs = (J.array(J.dict(d, "metadata"), "thumbnails") ?? []).compactMap { J.dict($0) }
+                .sorted { (J.double($0, "width") ?? 0) < (J.double($1, "width") ?? 0) }
+            let folder = (file as NSString).deletingLastPathComponent
+            let thumb = thumbs.last.flatMap { J.string($0, "relative_path") }.map { folder.isEmpty ? $0 : folder + "/" + $0 }
+            return HistoryJob(id: J.string(d, "job_id") ?? file + String(J.double(d, "start_time") ?? 0),
+                              filename: file,
+                              status: J.string(d, "status") ?? "",
+                              start: Date(timeIntervalSince1970: J.double(d, "start_time") ?? 0),
+                              end: J.double(d, "end_time").map { Date(timeIntervalSince1970: $0) },
+                              printDuration: J.double(d, "print_duration") ?? 0,
+                              filamentUsed: J.double(d, "filament_used") ?? 0,
+                              exists: d["exists"] as? Bool ?? true,
+                              thumbnail: thumb)
+        }
+    }
+
+    public func historyTotals() async throws -> HistoryTotals {
+        let t = J.dict(J.dict(try await call("GET", "/server/history/totals")), "job_totals")
+        var h = HistoryTotals()
+        h.jobs = Int(J.double(t, "total_jobs") ?? 0)
+        h.printTime = J.double(t, "total_print_time") ?? 0
+        h.filamentUsed = J.double(t, "total_filament_used") ?? 0
+        h.longestPrint = J.double(t, "longest_print") ?? 0
+        return h
+    }
+
+    /// Print time counted by the printer's firmware before COSMOS: Elegoo's `/board-resource/sysconf.cfg`
+    /// (`cumulative_time : <seconds>`), which COSMOS serves as Moonraker's "logs" root. `nil` on other printers.
+    public func earlierPrintTime() async throws -> Double? {
+        var req = URLRequest(url: url("/server/files/logs/sysconf.cfg"), timeoutInterval: 8)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await session.fetch(req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return Self.cumulativeTime(String(decoding: data, as: UTF8.self))
+    }
+
+    public static func cumulativeTime(_ sysconf: String) -> Double? {
+        for line in sysconf.split(whereSeparator: \.isNewline) where line.hasPrefix("cumulative_time") {
+            let parts = line.split(separator: ":")
+            if parts.count == 2, let v = Double(parts[1].trimmingCharacters(in: .whitespaces)), v > 0 { return v }
+        }
+        return nil
+    }
+
+    // MARK: Managing files
+
+    public func deleteFile(_ path: String) async throws {
+        _ = try await call("DELETE", "/server/files/gcodes/" + path)
+    }
+
+    /// Renames (or moves) a file within the gcodes root.
+    public func moveFile(_ from: String, to: String) async throws {
+        _ = try await call("POST", "/server/files/move", [URLQueryItem(name: "source", value: "gcodes/" + from),
+                                                          URLQueryItem(name: "dest", value: "gcodes/" + to)])
+    }
+
+    /// Uploads a G-code file into the gcodes root, optionally starting it at once.
+    public func upload(_ data: Data, name: String, startPrint: Bool = false) async throws {
+        let boundary = "PrintDeck-" + UUID().uuidString
+        var body = Data()
+        func field(_ n: String, _ v: String) {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(n)\"\r\n\r\n\(v)\r\n".utf8))
+        }
+        field("root", "gcodes")
+        if startPrint { field("print", "true") }
+        let safe = name.replacingOccurrences(of: "\"", with: "'")
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safe)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var req = URLRequest(url: url("/server/files/upload"), timeoutInterval: 300)
+        req.httpMethod = "POST"
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        let (reply, response) = try await session.fetch(req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 || code == 201 else {
+            let msg = J.string(J.dict(J.dict(try? J.parse(reply)), "error"), "message") ?? ""
+            throw PrinterError.http(code, msg)
+        }
+    }
+
     /// A file under the gcodes root, for downloading it or one of its thumbnails.
     public func fileURL(_ relativePath: String) -> URL {
         var u = baseURL.appendingPathComponent("server/files/gcodes")

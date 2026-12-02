@@ -152,3 +152,22 @@ func fixture(_ name: String) throws -> Any {
     #expect(off.motorsOn == false)
     #expect(off.zOffset == nil)
 }
+
+@Test func historyAndLifetime() throws {
+    let r: [String: Any] = ["jobs": [
+        ["job_id": "000007", "filename": "cubes/cube.gcode", "status": "cancelled", "start_time": 1000.0,
+         "end_time": 1400.0, "print_duration": 215.3, "filament_used": 426.0, "exists": true,
+         "metadata": ["thumbnails": [["width": 144, "relative_path": ".thumbs/cube-144x144.png"],
+                                     ["width": 32, "relative_path": ".thumbs/cube-32x32.png"]]]],
+        ["job_id": "000006", "filename": "gone.gcode", "status": "completed", "start_time": 500.0, "exists": false],
+    ]]
+    let h = MoonrakerClient.history(from: r)
+    #expect(h.count == 2)
+    #expect(h[0].displayName == "cube")
+    #expect(h[0].thumbnail == "cubes/.thumbs/cube-144x144.png")
+    #expect(h[1].exists == false)
+    #expect(h[1].end == nil)
+    let t = MoonrakerClient.cumulativeTime("foo : 1\ncumulative_time : 3626837\nbar : 2")
+    #expect(t == 3626837)
+    #expect(formatLifetime(3626837 + 3140.67) == "1008h 19m")
+}

@@ -1,25 +1,50 @@
 #if os(iOS)
 import SwiftUI
+import UniformTypeIdentifiers
 import PrintDeckCore
 
 struct FilesView: View {
     @Environment(PrinterStore.self) private var store
     @State private var search = ""
+    @State private var deleting: PrintFile?
+    @State private var renaming: PrintFile?
+    @State private var newName = ""
+    @State private var picking = false
+    @State private var picked: URL?
+
+    private static let gcodeTypes: [UTType] = [UTType(filenameExtension: "gcode") ?? .data, .plainText, .data]
 
     var body: some View {
         let files = search.isEmpty ? store.files
             : store.files.filter { $0.displayName.localizedCaseInsensitiveContains(search) }
-        List(files) { f in
-            NavigationLink(value: f) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(f.displayName).lineLimit(2)
-                    Text("\(f.modified.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file))")
-                        .font(.caption).foregroundStyle(.secondary)
+        List {
+            if let name = store.uploading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Sending \(name) to the printer…").font(.callout)
+                }
+            }
+            ForEach(files) { f in
+                NavigationLink(value: f) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(f.displayName).lineLimit(2)
+                        Text("\(f.modified.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = f }
+                    Button("Rename", systemImage: "pencil") { newName = f.displayName; renaming = f }
+                        .tint(.orange)
+                }
+                .contextMenu {
+                    Button("Rename…", systemImage: "pencil") { newName = f.displayName; renaming = f }
+                    Button("Delete…", systemImage: "trash", role: .destructive) { deleting = f }
                 }
             }
         }
         .overlay {
-            if store.files.isEmpty {
+            if store.files.isEmpty, store.uploading == nil {
                 if store.filesLoading { ProgressView() }
                 else { ContentUnavailableView("No files", systemImage: "folder", description: Text("G-code files on the printer appear here.")) }
             }
@@ -28,6 +53,42 @@ struct FilesView: View {
         .searchable(text: $search)
         .refreshable { await store.refreshFiles() }
         .task { if store.files.isEmpty { await store.refreshFiles() } }
+        .toolbar {
+            Button("Upload", systemImage: "square.and.arrow.up") { picking = true }
+                .disabled(store.uploading != nil || !store.connected)
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: Self.gcodeTypes) { result in
+            if case .success(let url) = result { picked = url }
+        }
+        .confirmationDialog(picked.map { "Send \($0.lastPathComponent) to the printer?" } ?? "",
+                            isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }),
+                            titleVisibility: .visible) {
+            if let url = picked {
+                Button("Upload") { store.upload(url, startPrint: false); picked = nil }
+                if store.snapshot?.state.isActive != true {
+                    Button("Upload and print") { store.upload(url, startPrint: true); picked = nil }
+                }
+                Button("Cancel", role: .cancel) { picked = nil }
+            }
+        } message: {
+            Text("Only G-code sliced for this printer will print correctly.")
+        }
+        .confirmationDialog(deleting.map { "Delete \($0.displayName)?" } ?? "",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            if let f = deleting {
+                Button("Delete", role: .destructive) { store.deleteFile(f.path); deleting = nil }
+                Button("Keep it", role: .cancel) { deleting = nil }
+            }
+        } message: { Text("The file is removed from the printer. This can't be undone.") }
+        .alert("Rename file", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") {
+                if let f = renaming { store.renameFile(f.path, to: newName) }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
     }
 }
 

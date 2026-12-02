@@ -27,6 +27,10 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
 - **Printer screen:** the printer's own touchscreen, which you can tap and scroll, through PrintDeck's screen mirror
   service on the printer (`tools/screen-mirror/install.sh <printer-ip>`).
 - **Camera:** tap the camera card for a full-screen view (pinch to zoom, double-tap to reset), with the case light switch.
+- **Print history:** every job with its time, filament and result, lifetime print time and totals; tap a job to
+  print it again. The dashboard shows the lifetime figure under the job.
+- **Files:** swipe a file to rename or delete it, and upload G-code from the Files app (and print it straight away).
+- **Speed:** a 20–200 % slider next to the four presets.
 - **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
   open).
 
