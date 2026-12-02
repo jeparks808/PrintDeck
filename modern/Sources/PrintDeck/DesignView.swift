@@ -142,7 +142,12 @@ struct DesignView: View {
                 Toggle(isOn: $m.multiSelect) { Label("Select more", systemImage: "checklist") }
                     .toggleStyle(.button).buttonStyle(.bordered).controlSize(.small)
                 Spacer()
-                if m.gizmo == 0, !m.selection.isEmpty { InfoChip(text: "Handles size · cone lifts · arrows turn · tap a handle to type") }
+                if m.gizmo == 0 {   // Tinkercad's Shift and Alt, as toggles
+                    Toggle(isOn: $m.uniformScale) { Text("Uniform") }
+                        .toggleStyle(.button).buttonStyle(.bordered).controlSize(.small)
+                    Toggle(isOn: $m.fromCentre) { Text("From centre") }
+                        .toggleStyle(.button).buttonStyle(.bordered).controlSize(.small)
+                }
                 if m.gizmo == 2, !m.selection.isEmpty { InfoChip(text: "Rotation  " + DesignShape.rotationText(m.selected)) }
                 if m.gizmo == 3 { InfoChip(text: scaleText(m)) }
                 Spacer()

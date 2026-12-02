@@ -89,6 +89,8 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] E1. Select tool does everything by hand: white corner handles size the footprint, black edge handles stretch
       one side, the top handle sets the height (opposite side stays, snapped), the cone lifts it (shadow on the
       plate), curved arrows turn it; sizes show beside the box while dragging; tap a handle to type the number.
+      Uniform and From centre toggles stand in for Tinkercad's Shift and Alt; a tipped shape keeps its handles
+      on the face nearest the plate; the Z ring lies at its base; moving shows how far in X and Y.
       Move / Rotate / Scale stay as the precision tools.
 - [x] E2. View controls on the canvas: view from top / front / back / left / right / angled, home, fit the
       selection, zoom in and out.

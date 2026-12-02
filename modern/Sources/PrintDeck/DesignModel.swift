@@ -36,6 +36,7 @@ final class DesignModel {
     var snap: Float { didSet { canvas.snap = snap; UserDefaults.standard.set(snap, forKey: "PDDesignSnap") } }
     var multiSelect = false { didSet { canvas.multiSelect = multiSelect } }
     var uniformScale: Bool { didSet { canvas.uniformScale = uniformScale; UserDefaults.standard.set(uniformScale, forKey: "PDDesignUniformScale") } }
+    var fromCentre: Bool { didSet { canvas.fromCentre = fromCentre; UserDefaults.standard.set(fromCentre, forKey: "PDDesignFromCentre") } }
     var turnStep: Float = 15
     private var nextColor = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -45,6 +46,8 @@ final class DesignModel {
         gizmo = d.integer(forKey: "PDDesignGizmo")
         snap = d.object(forKey: "PDDesignSnap") == nil ? 1 : d.float(forKey: "PDDesignSnap")
         uniformScale = d.bool(forKey: "PDDesignUniformScale")
+        fromCentre = d.bool(forKey: "PDDesignFromCentre")
+        canvas.fromCentre = fromCentre
         canvas.gizmo = gizmo
         canvas.snap = snap
         canvas.uniformScale = uniformScale

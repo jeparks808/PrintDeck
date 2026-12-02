@@ -29,6 +29,8 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
     var selection = IndexSet() { didSet { if selection != oldValue { scaleShapeID = nil }; redraw() } }
     var gizmo = 0 { didSet { if gizmo == 3 && oldValue != 3 { scaleShapeID = nil }; redraw() } }
     var uniformScale = false { didSet { redraw() } }
+    /// Select handles size about the centre (Tinkercad's Alt) instead of keeping the opposite side.
+    var fromCentre = false
     var multiSelect = false
     var snap: Float = 1
 
@@ -552,6 +554,8 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         moved?(false)
     }
 
+    static func signed(_ v: Float) -> String { (v > 0 ? "+" : v < 0 ? "−" : "") + g(abs(v)) }
+
     static func g(_ v: Float) -> String { let r = (v * 10).rounded() / 10; return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r) }
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
@@ -650,10 +654,20 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
                     apply { var m = $0; m.m[12] += dx; m.m[13] += dy; return m }
                     if let (lo, hi) = selectionBounds() {
                         readoutChanged?("X \(Self.g((lo.x + hi.x) / 2))   Y \(Self.g((lo.y + hi.y) / 2)) mm")
+                        // how far it has moved, beside it (as Tinkercad shows it)
+                        let o = handleSize * 2.2
+                        var out: [CanvasLabel] = []
+                        if let q = project(SIMD3((lo.x + hi.x) / 2, lo.y - o, lo.z)) {
+                            out.append(CanvasLabel(id: 0, point: q, text: "X " + Self.signed(dx), hot: dx != 0))
+                        }
+                        if let q = project(SIMD3(hi.x + o, (lo.y + hi.y) / 2, lo.z)) {
+                            out.append(CanvasLabel(id: 1, point: q, text: "Y " + Self.signed(dy), hot: dy != 0))
+                        }
+                        labelsChanged?(out)
                     }
                     moved?(false)
                 }
-                if ending { dragMode = .none; dragOriginal = [:]; readoutChanged?(nil); moved?(true) }
+                if ending { dragMode = .none; dragOriginal = [:]; readoutChanged?(nil); labelsChanged?([]); moved?(true) }
             default:
                 g.setTranslation(.zero, in: self)
                 azimuth -= Float(tr.x) * 0.010
@@ -707,7 +721,14 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         if selection.count == 1, let k = selection.first, k < shapes.count {
             let s = shapes[k], L = s.axisLengths.simd
             if L.x > 1e-5, L.y > 1e-5, L.z > 1e-5 {
-                return Frame(c: s.matrix.translation.simd, d: (0..<3).map { s.matrix.column($0).simd / L[$0] }, h: L * 0.5)
+                // Its own box, with whichever of its axes is most upright as "up", so the handles stay on the face
+                // nearest the plate after it's tipped over (as Tinkercad keeps them).
+                var d = (0..<3).map { s.matrix.column($0).simd / L[$0] }
+                var h = L * 0.5
+                let up = (0..<3).max { abs(d[$0].z) < abs(d[$1].z) } ?? 2
+                if up != 2 { d.swapAt(up, 2); h = SIMD3(up == 0 ? h.z : h.x, up == 1 ? h.z : h.y, h[up]) }
+                if d[2].z < 0 { d[2] = -d[2]; d[0] = -d[0] }
+                return Frame(c: s.matrix.translation.simd, d: d, h: h)
             }
         }
         guard let (lo, hi) = selectionBounds() else { return nil }
@@ -856,6 +877,7 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         var L = L0
         for i in 0..<3 where sg[i] != 0 { L[i] = max(0.1, min(1000, L0[i] + (sg[i] * dq[i] / st).rounded() * st)) }
         var anchor = sg   // the opposite side stays; 0: the centre stays
+        if fromCentre { anchor.x = 0; anchor.y = 0 }
         if uniformScale {
             var k: Float = 1
             for i in 0..<3 where sg[i] != 0 && L0[i] > 0 { let r = L[i] / L0[i]; if abs(r - 1) > abs(k - 1) { k = r } }
@@ -908,8 +930,10 @@ final class DesignCanvas: UIView, UIGestureRecognizerDelegate {
         }
         if selectionLocked { return }
         if dragMode == .turn, hotAxis >= 0 {
-            drawRing(hh, axis: hotAxis, .systemYellow)
-            drawProtractor(hh, axis: hotAxis)
+            var at = hh   // the Z ring lies flat at the base, as in Tinkercad
+            if hotAxis == 2, let (lo, _) = selectionBounds() { at.c.z = lo.z }
+            drawRing(at, axis: hotAxis, .systemYellow)
+            drawProtractor(at, axis: hotAxis)
             return
         }
         let sz = handleSize
