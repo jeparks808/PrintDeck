@@ -9,6 +9,17 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<!-- Printers speak plain HTTP / WebSocket on the local network. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.jeparks808.PrintDeck</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>printdeck</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

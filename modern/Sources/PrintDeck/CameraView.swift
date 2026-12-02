@@ -91,13 +91,28 @@ final class MJPEGPlayer {
 struct CameraView: View {
     let url: URL?
     var showsFPS = true
+    /// Tap to pause and resume (the full-screen camera).
+    var tapToPause = false
     @State private var player = MJPEGPlayer()
+    @State private var paused = false
+    /// The ••• menu's camera switch: off saves Wi-Fi and battery.
+    @AppStorage("PDCameraOn") private var cameraOn = true
+
+    private var streaming: URL? { cameraOn && !paused ? url : nil }
 
     var body: some View {
         ZStack {
             Rectangle().fill(.black)
-            if let img = player.image {
+            if !cameraOn {
+                VStack(spacing: 8) {
+                    Image(systemName: "video.slash").font(.largeTitle)
+                    Text("Camera off · turn it on in the ••• menu").font(.footnote)
+                }
+                .foregroundStyle(.secondary)
+            } else if let img = player.image {
                 Image(uiImage: img).resizable().scaledToFit()
+                    .opacity(paused ? 0.5 : 1)
+                    .overlay { if paused { Image(systemName: "pause.circle.fill").font(.system(size: 54)).foregroundStyle(.white.opacity(0.85)) } }
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: player.failed ? "video.slash" : "video")
@@ -109,7 +124,7 @@ struct CameraView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if showsFPS, player.image != nil {
+            if showsFPS, player.image != nil, !paused, cameraOn {
                 Text(String(format: "%.0f fps", player.fps))
                     .font(.caption2.monospacedDigit())
                     .padding(4)
@@ -120,8 +135,10 @@ struct CameraView: View {
         }
         // The box takes the stream's own shape once the first frame arrives (4:3 until then).
         .aspectRatio(player.image.map { $0.size.width / max(1, $0.size.height) } ?? 4 / 3, contentMode: .fit)
-        .onAppear { player.play(url) }
-        .onChange(of: url) { _, new in player.play(new) }
+        .contentShape(Rectangle())
+        .onTapGesture { if tapToPause { paused.toggle() } }
+        .onAppear { player.play(streaming) }
+        .onChange(of: streaming) { _, new in if new == nil { player.stop() } else { player.play(new) } }
         .onDisappear { player.stop() }
     }
 }

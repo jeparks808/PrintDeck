@@ -429,3 +429,54 @@ private struct Parser {
         tp.maxZ = max(tp.maxZ, z)
     }
 }
+
+// MARK: Saving
+
+extension Toolpath {
+    private static let magic: UInt32 = 0x5044_5450   // "PDTP"
+    private static let version: UInt32 = 1
+
+    /// A compact binary copy for the on-device cache (not a stable file format).
+    public func serialized() -> Data {
+        var d = Data()
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        func f32(_ v: Float) { u32(v.bitPattern) }
+        func raw<T>(_ a: [T]) { a.withUnsafeBytes { d.append(contentsOf: $0) } }
+        u32(Self.magic); u32(Self.version)
+        u32(UInt32(segmentCount)); u32(UInt32(layerCount)); u32(UInt32(filamentColors.count))
+        u32(UInt32(clamping: fileBytes))
+        for v in [minX, minY, maxX, maxY, maxZ, minLength] { f32(v) }
+        raw(points); raw(kinds); raw(ends)
+        raw(layerStart.map { UInt32($0) }); raw(layerZ); raw(filamentColors)
+        return d
+    }
+
+    public init?(serialized d: Data) {
+        var at = 0
+        func take(_ n: Int) -> Data? {
+            guard at + n <= d.count else { return nil }
+            defer { at += n }
+            return d.subdata(in: (d.startIndex + at)..<(d.startIndex + at + n))
+        }
+        func u32() -> UInt32? { take(4).map { $0.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) } } }
+        func f32() -> Float? { u32().map { Float(bitPattern: $0) } }
+        func array<T>(_ n: Int, _: T.Type) -> [T]? {
+            take(n * MemoryLayout<T>.stride).map { data in
+                data.withUnsafeBytes { raw in (0..<n).map { raw.loadUnaligned(fromByteOffset: $0 * MemoryLayout<T>.stride, as: T.self) } }
+            }
+        }
+        guard u32() == Self.magic, u32() == Self.version, let segs = u32().map(Int.init), let layers = u32().map(Int.init),
+              let colors = u32().map(Int.init), let bytes = u32().map(Int.init),
+              let x0 = f32(), let y0 = f32(), let x1 = f32(), let y1 = f32(), let z1 = f32(), let ml = f32(),
+              let pts = array(segs * 6, Float.self), let kinds = array(segs, UInt8.self), let ends = array(segs, UInt32.self),
+              let starts = array(layers + 1, UInt32.self), let zs = array(layers, Float.self),
+              let cols = array(colors, UInt32.self) else { return nil }
+        self.init()
+        points = pts; self.kinds = kinds; self.ends = ends
+        layerStart = starts.map { Int($0) }; layerZ = zs; filamentColors = cols
+        minX = x0; minY = y0; maxX = x1; maxY = y1; maxZ = z1; minLength = ml; fileBytes = bytes
+        var seen = [Bool](repeating: false, count: 16)
+        for k in kinds { seen[Int(k & 15)] = true }
+        lineTypesPresent = LineType.allCases.filter { seen[Int($0.rawValue)] }
+    }
+}

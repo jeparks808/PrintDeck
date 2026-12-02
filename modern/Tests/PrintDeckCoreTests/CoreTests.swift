@@ -239,3 +239,15 @@ func fixture(_ name: String) throws -> Any {
     #expect(tp.lineType(1) == .sparseInfill)
     #expect(tp.lineType(2) == .solidInfill)
 }
+
+@Test func toolpathRoundTrip() {
+    let g = "; filament_colour = #112233\n;LAYER_CHANGE\n;Z:0.2\n;TYPE:Outer wall\nG1 X0 Y0 Z0.2 F100\nG1 X10 Y0 E1\nG1 X10 Y10 E2\n"
+    let tp = Toolpath.parse(Data(g.utf8))
+    let back = Toolpath(serialized: tp.serialized())
+    #expect(back != nil)
+    #expect(back?.points == tp.points)
+    #expect(back?.layerStart == tp.layerStart)
+    #expect(back?.filamentColors == [0x112233])
+    #expect(back?.lineTypesPresent == [.outerWall])
+    #expect(Toolpath(serialized: Data([1, 2, 3])) == nil)
+}

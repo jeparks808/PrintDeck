@@ -1,7 +1,9 @@
 #if os(iOS)
 import Foundation
 import Observation
+import SwiftUI
 import UserNotifications
+import AudioToolbox
 import PrintDeckCore
 
 /// One temperature reading for the graphs.
@@ -44,12 +46,54 @@ final class PrinterStore {
     /// Print time the firmware counted before COSMOS (remembered, in case the printer stops serving it).
     private(set) var earlierPrintTime: Double = UserDefaults.standard.double(forKey: "PDEarlierPrintTime")
     /// Toolpaths for the 3D view: the running (or last) job's, and the last file opened from Files.
-    let jobToolpath = ToolpathLoader()
-    let fileToolpath = ToolpathLoader()
+    let jobToolpath = ToolpathLoader(slot: "job")
+    let fileToolpath = ToolpathLoader(slot: "file")
     /// An upload in progress: the file's name.
     private(set) var uploading: String?
+    /// The dashboard's navigation stack, so links (`printdeck://…`) can open pages.
+    var navPath = NavigationPath()
+
+    /// Opens a `printdeck://` link: page?name=camera|screen|move|files|history|mesh|temperatures|canvas,
+    /// file?path=<file>, toolpath?path=<file>[&live=1].
+    func open(_ url: URL) {
+        guard url.scheme == "printdeck" else { return }
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func arg(_ k: String) -> String? { q.first { $0.name == k }?.value }
+        var route: Route?
+        switch url.host {
+        case "page":
+            route = switch arg("name") {
+            case "camera": .camera
+            case "screen", "touchscreen": .screen
+            case "move", "machine": .machine
+            case "files": .files
+            case "history": .history
+            case "mesh": .bedMesh
+            case "temperatures", "temps": .temperatures
+            case "canvas": .canvas
+            default: nil
+            }
+        case "mesh": route = .bedMesh
+        case "toolpath":
+            if let p = arg("path") { route = .toolpath(path: p, live: arg("live") == "1") }
+        case "file":
+            if let p = arg("path") {
+                navPath = NavigationPath()
+                navPath.append(files.first { $0.path == p } ?? PrintFile(path: p, modified: .now, size: 0))
+                return
+            }
+        default: break
+        }
+        if let route {
+            navPath = NavigationPath()
+            navPath.append(route)
+        }
+    }
+
     /// A job that just finished, failed, was cancelled or paused; shown as a banner until dismissed.
     var jobEvent: JobEvent?
+    /// The same event as a full-screen alert, until it's closed (the banner stays).
+    var jobAlert: JobEvent?
     private var lastState: JobState?
 
     /// How long the graphs reach back.
@@ -79,6 +123,20 @@ final class PrinterStore {
         jobs = []
         totals = nil
         start()
+    }
+
+    /// Drops the connection and connects again at once.
+    func reconnect() {
+        stop()
+        client = nil
+        connected = false
+        start()
+    }
+
+    /// Removes cached thumbnails and downloaded data, and the saved toolpaths.
+    func clearCache() {
+        URLCache.shared.removeAllCachedResponses()
+        ToolpathCache.clear()
     }
 
     func forget() {
@@ -165,6 +223,9 @@ final class PrinterStore {
         }
         guard let event else { return }
         jobEvent = event
+        jobAlert = event
+        // A chime when it finished, the alarm when it failed or stopped (system sounds; they follow the ring switch).
+        AudioServicesPlaySystemSound(event.state == .complete ? 1025 : 1005)
         if event.state != .paused { Task { await loadHistory() } }
         let content = UNMutableNotificationContent()
         content.title = event.title

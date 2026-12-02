@@ -65,6 +65,7 @@ func flatness(_ range: Double) -> String {
 struct MeshView: View {
     @Environment(PrinterStore.self) private var store
     @State private var mode = 0
+    @AppStorage("PDMeshScrewFlip") private var flipScrews = false
 
     var body: some View {
         ScrollView {
@@ -107,18 +108,20 @@ struct MeshView: View {
 
                     Card(title: "Corners") {
                         let corners = m.cornerOffsets()
+                        let top = corners.map(\.offset).max() ?? 0
                         Grid(horizontalSpacing: 12, verticalSpacing: 10) {
                             GridRow {
-                                CornerTile(item: corners[0])
-                                CornerTile(item: corners[1])
+                                CornerTile(item: corners[0], highest: top)
+                                CornerTile(item: corners[1], highest: top)
                             }
                             GridRow {
-                                CornerTile(item: corners[2])
-                                CornerTile(item: corners[3])
+                                CornerTile(item: corners[2], highest: top)
+                                CornerTile(item: corners[3], highest: top)
                             }
                         }
-                        Text("Relative to the bed's average height. High means the bed is closer to the nozzle there.")
+                        Text("Relative to the bed's average height. High means the bed is closer to the nozzle there. The screw turns bring each corner up to the highest one (M3 screws, 0.5 mm a turn); probe again afterwards.")
                             .font(.footnote).foregroundStyle(.secondary)
+                        Toggle("My bed rises when a screw is tightened", isOn: $flipScrews).font(.footnote)
                     }
 
                     Text("Profile “\(m.profile)”, \(m.probed.first?.count ?? 0) × \(m.probed.count) points over "
@@ -153,16 +156,36 @@ struct SideLabel: View {
 
 struct CornerTile: View {
     let item: (corner: BedMesh.Corner, offset: Double)
+    /// The highest corner's offset: the others are brought up to it with their screws.
+    var highest: Double = 0
+    /// The ••• Flip switch: some beds rise when the screw is tightened.
+    @AppStorage("PDMeshScrewFlip") private var flip = false
     var body: some View {
+        let rise = highest - item.offset
         VStack(alignment: .leading, spacing: 2) {
             Text(item.corner.rawValue).font(.caption).foregroundStyle(.secondary)
             Text(String(format: "%+.2f mm", item.offset)).font(.title3.weight(.semibold).monospacedDigit())
             Text(abs(item.offset) < 0.05 ? "level" : item.offset > 0 ? "high" : "low")
                 .font(.caption).foregroundStyle(abs(item.offset) < 0.05 ? .green : item.offset > 0 ? .red : .blue)
+            Text(rise < 0.02 ? "Reference corner" : Self.screw(rise, flip: flip))
+                .font(.caption.weight(.semibold)).foregroundStyle(rise < 0.02 ? Color.secondary : .orange)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color(white: 0.17), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+extension CornerTile {
+    /// "Raise 0.12 mm: loosen ¼ turn" for an M3 screw (0.5 mm per turn), to the nearest eighth of a turn.
+    static func screw(_ rise: Double, flip: Bool) -> String {
+        let eighths = Int((rise / 0.5 * 8).rounded())
+        let turns = eighths == 0 ? "a touch" : {
+            let whole = eighths / 8, part = eighths % 8
+            let frac = ["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"][part]
+            return (whole > 0 ? "\(whole)" : "") + frac + (eighths <= 8 ? " turn" : " turns")
+        }()
+        return String(format: "Raise %.2f mm: %@ %@", rise, flip ? "tighten" : "loosen", turns)
     }
 }
 

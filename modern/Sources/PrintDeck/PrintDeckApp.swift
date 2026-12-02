@@ -20,6 +20,7 @@ struct PrintDeckApp: App {
                 if store.hasPrinter { DashboardView() } else { ConnectView() }
             }
             .environment(store)
+            .onOpenURL { store.open($0) }
             .preferredColorScheme(.dark)
             .tint(.orange)
             .task {

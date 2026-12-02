@@ -5,13 +5,16 @@ import PrintDeckCore
 struct DashboardView: View {
     @Environment(PrinterStore.self) private var store
     @State private var showConnect = false
+    @State private var confirmClear = false
+    @AppStorage("PDCameraOn") private var cameraOn = true
+    @AppStorage("PDKeepAwake") private var keepAwake = true
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private let columns = [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)]
 
     var body: some View {
         @Bindable var store = store
-        NavigationStack {
+        NavigationStack(path: $store.navPath) {
             ScrollView {
                 if !store.connected, store.snapshot == nil {
                     ConnectingBanner()
@@ -60,6 +63,11 @@ struct DashboardView: View {
                         if sizeClass != .regular {
                             NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
                         }
+                        Toggle(isOn: $cameraOn) { Label("Camera", systemImage: "video") }
+                        Toggle(isOn: $keepAwake) { Label("Keep screen awake", systemImage: "sun.max") }
+                        Button("Reconnect", systemImage: "arrow.clockwise") { store.reconnect() }
+                        Button("Clear local cache…", systemImage: "trash") { confirmClear = true }
+                        Divider()
                         Button("Change printer…", systemImage: "printer") { showConnect = true }
                     } label: { Label("More", systemImage: "ellipsis.circle") }
                 }
@@ -76,10 +84,20 @@ struct DashboardView: View {
                 case .camera: FullCameraView()
                 case .history: HistoryView()
                 case .toolpath(let path, let live): ToolpathView(path: path, live: live)
+                case .canvas: CanvasView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
             .sheet(isPresented: $showConnect) { ConnectView(onDone: { showConnect = false }) }
+            .fullScreenCover(isPresented: Binding(get: { store.jobAlert != nil }, set: { if !$0 { store.jobAlert = nil } })) {
+                if let e = store.jobAlert { JobAlertView(event: e) { store.jobAlert = nil } }
+            }
+            .confirmationDialog("Clear local cache?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Clear", role: .destructive) { store.clearCache() }
+            } message: {
+                Text("Removes saved thumbnails and 3D toolpaths from this device. Nothing on the printer changes.")
+            }
+            .onChange(of: keepAwake, initial: true) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
             .alert("The printer refused that", isPresented: Binding(get: { store.actionError != nil },
                                                                set: { if !$0 { store.actionError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -97,6 +115,42 @@ enum Route: Hashable {
     case camera
     case history
     case toolpath(path: String, live: Bool)
+    case canvas
+}
+
+/// The full-screen version of a job event, as the iPad app shows it.
+struct JobAlertView: View {
+    @Environment(PrinterStore.self) private var store
+    let event: PrinterStore.JobEvent
+    let close: () -> Void
+
+    var body: some View {
+        let (icon, color): (String, Color) = switch event.state {
+        case .complete: ("checkmark.circle.fill", .green)
+        case .error: ("exclamationmark.octagon.fill", .red)
+        case .paused: ("pause.circle.fill", .yellow)
+        default: ("xmark.circle.fill", .orange)
+        }
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: icon).font(.system(size: 90)).foregroundStyle(color)
+            Text(event.title).font(.largeTitle.weight(.bold))
+            Text(event.detail).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            CameraView(url: store.cameraStream, showsFPS: false)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: 520)
+            Spacer()
+            if event.state == .paused {
+                Button("Resume", systemImage: "play.fill") { store.resume(); close() }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+            }
+            Button("OK", action: close).buttonStyle(.bordered).controlSize(.large)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(color.opacity(0.12).ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
+    }
 }
 
 /// "Print finished" and friends, until you dismiss it.
@@ -141,7 +195,7 @@ struct FullCameraView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraView(url: store.cameraStream)
+            CameraView(url: store.cameraStream, tapToPause: true)
                 .scaleEffect(zoom)
                 .offset(offset)
                 .gesture(MagnifyGesture()
