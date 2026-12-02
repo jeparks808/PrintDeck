@@ -8,7 +8,12 @@ public enum BedMeshText {
     public static func parse(_ text: String) -> BedMesh? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.hasPrefix("{"), let j = (try? J.parse(Data(t.utf8))) as? [String: Any] { return fromJSON(j) }
-        return fromKlipper(t)
+        // Klipper's SAVE_CONFIG section of printer.cfg puts "#*# " before every line.
+        let plain = t.split(separator: "\n", omittingEmptySubsequences: false).map { line -> Substring in
+            let l = line.drop { $0 == " " }
+            return l.hasPrefix("#*#") ? l.dropFirst(3) : line
+        }.joined(separator: "\n")
+        return fromKlipper(plain)
     }
 
     static func rows(_ v: Any?) -> [[Double]]? {
