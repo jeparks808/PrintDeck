@@ -76,6 +76,7 @@ struct DesignView: View {
                                           download: { sheet = nil; promptText = ""; prompt = .download }) { sheet = nil }
                 case .pick: PickShapes { sheet = nil }
                 case .text: TextSheet { sheet = nil }
+                case .ai: DesignAISheet { sheet = nil }
                 }
             }
             .presentationDetents([.medium, .large])
@@ -270,11 +271,12 @@ private struct ViewControls: View {
 struct ExportedFile: Identifiable { let url: URL; var id: URL { url } }
 
 enum DesignSheet: Identifiable, Hashable {
-    case designs, models, pick, text
+    case designs, models, pick, text, ai
     case part(String, Int?)
     var id: String {
         switch self {
         case .text: "text"
+        case .ai: "ai"
         case .designs: "designs"
         case .models: "models"
         case .pick: "pick"
@@ -379,14 +381,17 @@ private struct Tile: View {
     let icon: String
     var tint: Color = .accentColor
     var dashed = false
+    /// A picture of the real shape (LibraryPictures); the symbol shows until it's ready.
+    var picture: UIImage? = nil
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.title2).frame(height: 30)
+                if let picture { Image(uiImage: picture).resizable().interpolation(.high).scaledToFit().frame(height: 36) }
+                else { Image(systemName: icon).font(.title2).frame(height: 36) }
                 Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
             }
-            .frame(width: 74, height: 70)
+            .frame(width: 74, height: 76)
             .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 if dashed { RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(tint) }
@@ -397,15 +402,16 @@ private struct Tile: View {
     }
 }
 
+// Symbols shown only until a tile's picture (drawn from the real mesh) is ready, and for items without a mesh.
 private func shapeIcon(_ k: String) -> String {
-    ["box": "cube.fill", "cylinder": "cylinder.fill", "sphere": "circle.fill", "dome": "circle.bottomhalf.filled",
-     "cone": "cone.fill", "pyramid": "pyramid.fill", "roof": "house.fill", "wedge": "triangle.fill", "tube": "circle.circle",
-     "torus": "smallcircle.circle"][k] ?? "cube"
+    ["box": "cube.fill", "cylinder": "cylinder.fill", "sphere": "circle.fill", "dome": "circle.tophalf.filled",
+     "cone": "cone.fill", "pyramid": "pyramid.fill", "roof": "triangle.fill", "wedge": "righttriangle.fill", "tube": "circle.circle",
+     "torus": "circle.circle.fill"][k] ?? "cube"
 }
 
 private func partIcon(_ t: String) -> String {
-    ["bolt": "screwdriver", "nut": "hexagon", "threadedHole": "circle.dotted", "screwHole": "circle.and.line.horizontal",
-     "edgeHole": "circle.dashed", "roundedBox": "square.fill", "roundedCylinder": "capsule.fill", "gear": "gearshape.fill"][t] ?? "puzzlepiece"
+    ["bolt": "wrench.adjustable", "nut": "hexagon", "threadedHole": "circle.dotted", "screwHole": "circle.dashed",
+     "edgeHole": "circle.dashed", "roundedBox": "app.fill", "roundedCylinder": "cylinder.fill", "gear": "gearshape.fill"][t] ?? "puzzlepiece"
 }
 
 /// One thing in the shape library.
@@ -425,6 +431,7 @@ private struct AddPanel: View {
     @AppStorage("PDDesignLibraryCategory") private var category = "Basic shapes"
     @AppStorage("PDDesignFavourites") private var favouritesText = ""
     @State private var search = ""
+    private let pictures = LibraryPictures.shared
     private let rows = [GridItem(.adaptive(minimum: 74), spacing: 8)]
 
     static let categories = ["Favourites", "Basic shapes", "Hardware", "Generators", "Text & models"]
@@ -439,7 +446,7 @@ private struct AddPanel: View {
         r.append(LibraryItem(id: "hole.cylinder", title: "Cylinder hole", icon: "cylinder", tint: .gray, dashed: true, category: "Basic shapes"))
         for t in DesignParts.types {
             let hw = ["bolt", "nut", "threadedHole", "screwHole", "edgeHole", "gear"].contains(t)
-            r.append(LibraryItem(id: "part." + t, title: t == "roundedCylinder" ? "Round cylinder" : DesignParts.title(t), icon: partIcon(t),
+            r.append(LibraryItem(id: "part." + t, title: DesignParts.title(t), icon: partIcon(t),
                                  tint: DesignParts.isHole(t) ? .gray : .orange, dashed: DesignParts.isHole(t),
                                  category: hw ? "Hardware" : "Basic shapes"))
         }
@@ -465,6 +472,11 @@ private struct AddPanel: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 8))
+            Button { sheet = .ai } label: {
+                Label("Describe it — Claude makes it from these shapes", systemImage: "sparkles")
+                    .font(.caption.weight(.semibold)).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered).tint(.purple).controlSize(.small)
             if q.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -487,7 +499,7 @@ private struct AddPanel: View {
             }
             LazyVGrid(columns: rows, spacing: 8) {
                 ForEach(shown) { it in
-                    Tile(title: it.title, icon: it.icon, tint: it.tint, dashed: it.dashed) { use(it) }
+                    Tile(title: it.title, icon: it.icon, tint: it.tint, dashed: it.dashed, picture: pictures.image(it.id)) { use(it) }
                         .overlay(alignment: .topTrailing) {
                             if favourites.contains(it.id) { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow).padding(4) }
                         }

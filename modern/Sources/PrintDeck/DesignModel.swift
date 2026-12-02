@@ -44,6 +44,8 @@ final class DesignModel {
     var uniformScale: Bool { didSet { canvas.uniformScale = uniformScale; UserDefaults.standard.set(uniformScale, forKey: "PDDesignUniformScale") } }
     var fromCentre: Bool { didSet { canvas.fromCentre = fromCentre; UserDefaults.standard.set(fromCentre, forKey: "PDDesignFromCentre") } }
     var turnStep: Float = 15
+    /// The last model Claude made, so "Change it" can send it back (and replace it, if it's still as it came).
+    var aiLast: (design: AIDesign, prompt: String, shapes: [DesignShape])?
     private var nextColor = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
@@ -806,6 +808,55 @@ final class DesignModel {
                 let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 return da > db
             }
+    }
+}
+
+// MARK: - Describe it, get it (Claude)
+
+extension DesignModel {
+    /// Asks Claude (or the printer's relay) for a model, or for a change to the last one, and adds it as shapes.
+    func askAI(_ prompt: String, change: Bool, printer: String) {
+        let p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, busy == nil else { return }
+        let last = change ? aiLast : nil
+        busy = last == nil ? "Claude is designing it… (up to a minute or two)" : "Claude is changing it…"
+        progress = nil
+        Task {
+            do {
+                let d = try await AIService.shared.design(prompt: p, previous: last?.design, previousPrompt: last?.prompt, printer: printer)
+                busy = "Building \(d.name)…"
+                // Replace the last AI model when it's still on the plate, untouched; else add beside the others.
+                let old = last.map { l in l.shapes.compactMap { o in shapes.firstIndex { $0.kind == o.kind && $0.matrix == o.matrix && $0.color == o.color } } }
+                let replacing = old.flatMap { $0.count == last?.shapes.count && !$0.isEmpty ? IndexSet($0) : nil }
+                var centre = freeSpot()
+                if let r = replacing {
+                    let ss = r.map { shapes[$0] }
+                    let lo = ss.map(\.worldMin).reduce(Vec3(1e30, 1e30, 1e30)) { .min($0, $1) }, hi = ss.map(\.worldMax).reduce(Vec3(-1e30, -1e30, -1e30)) { .max($0, $1) }
+                    centre = ((lo.x + hi.x) / 2, (lo.y + hi.y) / 2)
+                }
+                let c = centre
+                let made = await Task.detached { DesignAI.shapes(d, centre: c) }.value
+                busy = nil
+                guard !made.isEmpty else { alert = ("Nothing to add", "Claude's shapes cut each other away. Try describing it differently."); return }
+                var placed = made
+                if replacing == nil, let w = canvas.workplane {   // stand it on the workplane, like any new shape
+                    let lo = made.map(\.worldMin).reduce(Vec3(1e30, 1e30, 1e30)) { .min($0, $1) }, hi = made.map(\.worldMax).reduce(Vec3(-1e30, -1e30, -1e30)) { .max($0, $1) }
+                    let m = w * .translation(-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)
+                    placed = made.map { var x = $0; x.matrix = m * x.matrix; return x }
+                }
+                remember()
+                var s = shapes
+                if let r = replacing { s.remove(atOffsets: r) }
+                let first = s.count
+                s += placed
+                set(s, selecting: IndexSet(first..<s.count))
+                aiLast = (d, last.map { $0.prompt + "; then: " + p } ?? p, placed)
+                if placed.count > 1 { multiSelect = true }
+            } catch {
+                busy = nil
+                if !(error is CancellationError) { alert = ("Claude couldn't make it", error.localizedDescription) }
+            }
+        }
     }
 }
 #endif

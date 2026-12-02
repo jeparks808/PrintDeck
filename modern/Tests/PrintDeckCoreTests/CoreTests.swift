@@ -338,3 +338,106 @@ private func isClosed(_ t: [Float]) -> Bool {
         #expect(DesignParts.part(t, p, x: 50, y: 50) != nil)
     }
 }
+
+@Test func claudeAnswersBecomeShapesAndAdvice() throws {
+    // The Messages API's reply: the JSON is the text block.
+    let model = ##"{"name":"Mug","shapes":[{"kind":"cylinder","x":128,"y":128,"z":0,"width":60,"depth":60,"height":80,"rotation":0,"hole":false,"color":"#E0A030","group":1},{"kind":"cylinder","x":128,"y":128,"z":3,"width":54,"depth":54,"height":80,"rotation":0,"hole":true,"color":"#888888","group":1},{"kind":"torus","x":163,"y":128,"z":20,"width":30,"depth":10,"height":40,"rotation":90,"hole":false,"color":"bad","group":0},{"kind":"blob","x":0,"y":0,"z":0,"width":1,"depth":1,"height":1,"rotation":0,"hole":false,"color":"#000000","group":0}]}"##
+    let reply: [String: Any] = ["stop_reason": "end_turn", "content": [["type": "thinking", "thinking": ""], ["type": "text", "text": model]]]
+    let text = try ClaudeAPI.answer(try JSONSerialization.data(withJSONObject: reply), status: 200)
+    let d = try DesignAI.parse(text)
+    #expect(d.name == "Mug" && d.shapes.count == 3 && d.shapes[2].color == 0x3B8FE0)
+    let shapes = DesignAI.shapes(d, centre: (50, 60))
+    #expect(shapes.count == 2)   // the mug (cut by its hole) and the handle
+    let cup = try #require(shapes.first { $0.kind == "group" })
+    #expect(abs((cup.worldMin.x + cup.worldMax.x) / 2 - 50) < 20 && abs(cup.worldMin.z) < 0.01 && abs(cup.worldMax.z - 80) < 0.01)
+    #expect(throws: DesignError.self) { try ClaudeAPI.answer(Data(#"{"stop_reason":"refusal","content":[]}"#.utf8), status: 200) }
+    #expect(throws: DesignError.self) { try ClaudeAPI.answer(Data(#"{"error":{"message":"bad key"}}"#.utf8), status: 401) }
+    let body = try #require(JSONSerialization.jsonObject(with: DesignAI.requestBody(prompt: "a bigger handle", previous: d, previousPrompt: "a mug")) as? [String: Any])
+    #expect((body["messages"] as? [[String: Any]])?.count == 3 && body["model"] as? String == "claude-opus-5-5" && body["temperature"] == nil)
+
+    // Slice advice: unknown keys, no-op values and out-of-range values are dealt with.
+    var s = SliceSettings.defaults
+    s["support"] = .number(0)
+    let advice = #"{"summary":"ok","risks":["stringing"],"suggestions":[{"key":"brimLines","value":99,"reason":"grip"},{"key":"walls","value":2,"reason":"same"},{"key":"nozzleSize","value":1,"reason":"x"},{"key":"adhesion","value":1.8,"reason":"brim"}]}"#
+    let a = try SliceAdvisor.parse(advice, current: s)
+    #expect(a.suggestions.map(\.key) == ["brimLines", "adhesion"])
+    #expect(a.suggestions[0].value == 30 && a.suggestions[1].value == 2 && a.suggestions[1].title == "Type: Brim")
+    #expect(SliceAdvisor.settingsText(s).contains("- adhesion (Type; 0 = None, 1 = Skirt, 2 = Brim, 3 = Raft): 1"))
+}
+
+@Test func speedsFollowLayerHeightAndChecksRun() throws {
+    var s = SliceSettings.defaults
+    s["layerHeight"] = .number(0.4); s["lineWidth"] = .number(0.62); s["maxFlow"] = .number(21)
+    var e = SpeedPlan.effective(s)
+    #expect(e["infillSpeed"] == 85 && e["outerWallSpeed"] == 80)   // 21 / (0.4 × 0.62) ≈ 85 mm/s
+    s["layerHeight"] = .number(0.12); s["flowRaise"] = .number(1)
+    e = SpeedPlan.effective(s)
+    #expect(e["infillSpeed"] == 282 && e["outerWallSpeed"] == 80 && e["skinSpeed"] == 100)
+
+    // An overhanging slab: the report sees it, the rules suggest support, smart supports hold it up.
+    let m = try #require(SliceModel.builtin("Support test"))
+    let r = SliceCheck.report(m, supportAngle: 50)
+    #expect(abs(r.volume - (10 * 10 * 20 + 50 * 10 * 5)) < 1 && r.baseArea > 99 && r.overhangArea > 390)
+    let rules = SliceAdvisor.rules(r, SliceSettings.defaults)
+    #expect(rules.contains { $0.key == "smartSupports" })
+    let sup = SmartSupports.build(m.placedTriangles(), angle: 50, gap: 0.4)
+    #expect(sup.tips >= 15 && sup.tris.count > 9 * 100)
+    var hi: Float = 0
+    for i in stride(from: 2, to: sup.tris.count, by: 3) { hi = max(hi, sup.tris[i]) }
+    #expect(hi <= 20 - 0.39)   // stops a gap below the slab
+
+    // Slice it with smart supports, then the beta checks.
+    var st = SliceSettings.defaults
+    st["smartSupports"] = .number(1)
+    let res = try Slicer.slice(m, settings: st, printer: SlicePrinter(cosmos: true), cancel: SliceCancel()) { _ in }
+    let tp = Toolpath.parse(try Data(contentsOf: res.file))
+    let pc = PrintCheck.run(tp, report: r, settings: st, grams: res.grams, seconds: res.seconds)
+    #expect(pc.score > 50 && pc.floatingArea < 200)
+    st["smartSupports"] = .number(0)
+    let bare = try Slicer.slice(m, settings: st, printer: SlicePrinter(cosmos: true), cancel: SliceCancel()) { _ in }
+    let tp2 = Toolpath.parse(try Data(contentsOf: bare.file))
+    let pc2 = PrintCheck.run(tp2, report: r, settings: st, grams: bare.grams, seconds: bare.seconds)
+    #expect(pc2.floatingArea > pc.floatingArea && pc2.findings.contains { $0.title == "Printing in the air" })
+
+    let cube = try Slicer.slice(try #require(SliceModel.builtin("Calibration cube")), settings: SliceSettings.defaults,
+                                printer: SlicePrinter(cosmos: true), cancel: SliceCancel()) { _ in }
+    let ctp = Toolpath.parse(try Data(contentsOf: cube.file))
+    let push = StrengthTest.run(ctp, lineWidth: 0.62, material: "PLA", load: .push, newtons: 50)
+    let pull = StrengthTest.run(ctp, lineWidth: 0.62, material: "PLA", load: .pull, newtons: 50)
+    #expect(push.safety > 1 && push.layers[push.weakest].z < 5)   // bending is worst at the bottom
+    #expect(pull.safety > push.safety && pull.breakingForce > 500)
+}
+
+@Test func placementOnThePlate() throws {
+    // The "T": auto-orient finds a side where nothing overhangs.
+    let t = try #require(SliceModel.builtin("Support test"))
+    #expect(SliceCheck.report(t, supportAngle: 50).overhangArea > 300)
+    let o = t.autoOriented()
+    let r = SliceCheck.report(o, supportAngle: 50)
+    #expect(r.overhangArea < 1 && r.baseArea >= 449 && o.size.z <= 25.01)   // on its side: no overhang, low
+
+    // Lay on face: the cube's +X face (normal in the file's frame) goes down; the turn about Z is kept.
+    var c = try #require(SliceModel.builtin("Cylinder"))
+    c.rotZ = 30
+    c.layFlat(localNormal: SIMD3(1, 0, 0))
+    #expect(abs(c.size.z - 20) < 0.2 && abs(c.rotZ - 30) < 0.001)   // the Ø20 side is now the height
+    c.rotate(axis: 0, degrees: 90)
+    c.rotate(axis: 0, degrees: -90)
+    #expect(abs(c.size.z - 20) < 0.2)
+
+    // Position, per-axis size, the edge of the plate, and what CuraEngine is told.
+    var cube = try #require(SliceModel.builtin("Calibration cube"))
+    cube.stretch = SIMD3(2, 1, 0.5)
+    #expect(abs(cube.size.x - 40) < 0.01 && abs(cube.size.z - 10) < 0.01)
+    cube.x = 10
+    #expect(!cube.fits)
+    cube.keepOnPlate()
+    #expect(cube.fits && abs(cube.x - 20) < 0.01)
+    let cfg = Slicer.configText(SliceSettings.defaults, model: cube, printer: SlicePrinter(cosmos: true), activeSlot: 0)
+    #expect(cfg.contains("posx = 20000") && cfg.contains("posy = 128000"))
+    var back = try #require(SliceModel.builtin("Calibration cube"))
+    back.restore(cube.placement)
+    #expect(back.signature == cube.signature)
+    back.resetPlacement()
+    #expect(back.isAsLoaded)
+}

@@ -131,6 +131,10 @@ public enum SliceSettings {
             SliceSection(editor: P, tab: "Speed", title: "Travel and acceleration", rows: [
                 num("travelSpeed", "Travel", 50, 500, 25, "mm/s"),
                 num("acceleration", "Acceleration", 1000, 20000, 1000, "mm/s²", 0, "Sent as M204; also used for the time estimate")]),
+            SliceSection(editor: P, tab: "Speed", title: "Speeds follow layer height", rows: [
+                toggle("flowLimit", "Cap to the hotend's flow", "Thicker layers print slower, so the hotend keeps up"),
+                when(num("maxFlow", "Max volumetric speed", 2, 40, 0.5, "mm³/s", 1, "Set by the filament type; lower it if walls look thin"), "flowLimit"),
+                when(toggle("flowRaise", "Speed up thin layers", "Inner walls and infill rise to the limit (up to 300 mm/s)"), "flowLimit")]),
             SliceSection(editor: P, tab: "Support", title: "Support", rows: [
                 choice("support", "Enable support", ["Off", "On build plate only", "Everywhere"], [0, 1, 2]),
                 when(num("supportAngle", "Overhang angle", 30, 85, 5, "°", 0, "From vertical: steeper overhangs get support"), "support"),
@@ -138,6 +142,10 @@ public enum SliceSettings {
                 when(choice("supportPattern", "Pattern", ["Grid", "Lines"], [0, 1]), "support"),
                 when(num("supportGap", "Top Z distance", 0.10, 0.50, 0.05, "mm", 2), "support"),
                 adv(when(num("supportXY", "Support/object XY distance", 0.3, 2.0, 0.05, "mm", 2), "support"))]),
+            SliceSection(editor: P, tab: "Support", title: "Smart supports (beta)", rows: [
+                toggle("smartSupports", "Smart supports", "Tree-style supports built from the overhangs; replaces the support above"),
+                when(num("smartSpacing", "Tip spacing", 2, 10, 0.5, "mm", 1), "smartSupports"),
+                when(num("smartTip", "Tip diameter", 0.6, 3, 0.1, "mm", 1, "Thinner snaps off more easily"), "smartSupports")]),
             SliceSection(editor: P, tab: "Support", title: "Raft", rows: [
                 when(num("raftLayers", "Raft top layers", 1, 4, 1, "", 0, "Turn the raft on in Others → Bed adhesion"), "adhesion", 3),
                 when(num("raftMargin", "Raft expansion", 1, 15, 1, "mm"), "adhesion", 3),
@@ -205,6 +213,7 @@ public enum SliceSettings {
             "auxFan": 0, "chamberFanPct": -1, "filamentDensity": 0,
             "retract": 1, "retractDistance": 0.8, "retractSpeed": 40, "zHop": 0, "retractMinTravel": 1.5,
             "retractMinExtrude": 0.1, "retractPrime": 0, "combing": 1, "vase": 0, "repair": 0, "sink": 0,
+            "flowLimit": 1, "maxFlow": 21, "flowRaise": 0, "smartSupports": 0, "smartSpacing": 4, "smartTip": 1.0,
         ]
         var out = d.mapValues { SliceValue.number($0) }
         out["material"] = .text("PLA")
@@ -244,6 +253,7 @@ public enum SliceSettings {
         d["fan"] = fan
         let hot = ["ABS", "ASA", "PC", "PA"].contains(m)
         d["fanMax"] = max(fan, hot ? 30 : 100)
+        d["maxFlow"] = SpeedPlan.typicalFlow(m)
         d["outerWallSpeed"] = outer
         for k in ["printSpeed", "innerWallSpeed", "infillSpeed", "skinSpeed"] { d[k] = m == "TPU" ? all : defaults[k]!.double }
     }

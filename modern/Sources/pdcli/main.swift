@@ -6,6 +6,8 @@ import PrintDeckCore
 //   swift run pdcli 192.168.0.185 watch    status every 2 s
 //   swift run pdcli 192.168.0.185 files    newest files
 //   swift run pdcli toolpath <file.gcode>  parse a local G-code file and time it
+//   swift run pdcli library <dir>          every Design library item as an STL (to check pictures and names)
+//   swift run pdcli supports <model> <out.stl>  a model (file or built-in name) with smart supports
 
 let args = CommandLine.arguments.dropFirst()
 if args.first == "toolpath", let path = args.dropFirst().first {
@@ -15,6 +17,32 @@ if args.first == "toolpath", let path = args.dropFirst().first {
     print(String(format: "%.1f MB -> %d layers, %d segments (min %.2f mm), top %.2f mm, %d colours, in %.2f s",
                  Double(data.count) / 1e6, tp.layerCount, tp.segmentCount, tp.minLength, tp.maxZ,
                  tp.filamentColors.count, Date().timeIntervalSince(t0)))
+    exit(0)
+}
+if args.first == "supports", let src = args.dropFirst().first, let dst = args.dropFirst(2).first {
+    // A model (file or built-in name) with smart supports, as one STL, to look at.
+    let m = try SliceModel.builtin(src) ?? SliceModel.load(URL(fileURLWithPath: src))
+    let t = m.placedTriangles()
+    let s = SmartSupports.build(t, angle: 50, gap: 0.44)
+    try ModelFile.writeSTL(t + s.tris, to: URL(fileURLWithPath: dst))
+    print("\(s.tips) tips, \(s.trunks) trunks, \(s.tris.count / 9) support triangles")
+    exit(0)
+}
+if args.first == "library", let dir = args.dropFirst().first {
+    // Every Design library item at its default size, as STL files (to check the library's pictures and names).
+    let out = URL(fileURLWithPath: dir)
+    try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    var items: [(String, DesignShape?)] = DesignShape.kinds.map { k in
+        var size = Vec3(20, 20, 20)
+        if k == "dome" { size.z = 10 } else if k == "torus" { size = Vec3(30, 30, 8) }
+        return ("shape." + k, DesignShape.make(kind: k, size: size, x: 0, y: 0))
+    }
+    for t in DesignParts.types + Generators.types { items.append(("part." + t, DesignParts.part(t, DesignParts.defaults(t), x: 0, y: 0))) }
+    for (name, s) in items {
+        guard let s else { print("\(name): failed"); continue }
+        try ModelFile.writeSTL(s.worldTriangles(), to: out.appendingPathComponent(name + ".stl"))
+        print("\(name): \(s.title) — \(s.worldTriangles().count / 9) triangles")
+    }
     exit(0)
 }
 guard let address = args.first else {

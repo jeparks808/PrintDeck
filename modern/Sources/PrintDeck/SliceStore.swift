@@ -17,6 +17,15 @@ final class SliceStore {
     var error: String?
     /// The editor whose Save as… is asking for a name.
     var presetToSave: String?
+    // Check tab: the model report and advice, Claude's advice, and the beta simulations of the last slice.
+    private(set) var report: MeshReport?
+    private(set) var advice: [SliceAdvice] = []
+    private(set) var claude: SliceAdvisor.Answer?
+    private(set) var claudeBusy = false
+    var claudeError: String?
+    private(set) var printCheck: PrintCheck.Report?
+    private(set) var strength: StrengthTest.Report?
+    @ObservationIgnored private var reportKey = ""
     @ObservationIgnored private var cancel: SliceCancel?
     @ObservationIgnored private var signatureCache: (Int, String)?
 
@@ -26,6 +35,7 @@ final class SliceStore {
         Self.setUp()
         if let name = UserDefaults.standard.string(forKey: "PDSliceModel") { restore(name) }
         if model == nil { model = SliceModel.builtin("Calibration cube") }
+        if let p = UserDefaults.standard.dictionary(forKey: "PDSlicePlacement") { model?.restore(p); model?.keepOnPlate() }
         renderPreview()
     }
 
@@ -103,22 +113,40 @@ final class SliceStore {
 
     private func set(_ m: SliceModel, remember: String) {
         model = m
+        model?.keepOnPlate()
         UserDefaults.standard.set(remember, forKey: "PDSliceModel")
         placementChanged()
     }
 
     // MARK: Placement
 
-    func place(_ f: (inout SliceModel) -> Void) {
+    /// Changes the placement. While a finger is still dragging (`live`), only the plate redraws; the rest
+    /// (thumbnail, stale slice, check) catches up when it lets go.
+    func place(live: Bool = false, _ f: (inout SliceModel) -> Void) {
         guard var m = model else { return }
         f(&m)
         model = m
-        placementChanged()
+        if !live { placementChanged() }
     }
 
-    func resetPlacement() { place { $0.quarterX = 0; $0.quarterY = 0; $0.rotZ = 0; $0.scale = 1 } }
+    func resetPlacement() { place { $0.resetPlacement() } }
+
+    /// Turns the model to the side that needs the least support (in the background).
+    private(set) var orienting = false
+    func autoOrient() {
+        guard let m = model, !orienting else { return }
+        orienting = true
+        let angle = Float(SliceSettings.number("supportAngle"))
+        Task {
+            let o = await Task.detached { m.autoOriented(supportAngle: angle) }.value
+            orienting = false
+            guard model?.source == m.source else { return }
+            place { $0.orient = o.orient; $0.quarterX = 0; $0.quarterY = 0; $0.keepOnPlate() }
+        }
+    }
 
     private func placementChanged() {
+        if let m = model { UserDefaults.standard.set(m.placement, forKey: "PDSlicePlacement") }
         renderPreview()
         changed()
     }
@@ -194,11 +222,72 @@ final class SliceStore {
                 guard cancel === c else { return }
                 result = res
                 toolpath = tp
+                strength = nil
+                runPrintCheck()
             case .failure(let e):
                 if !(e is CancellationError) { error = e.localizedDescription }
             }
             progress = nil
             cancel = nil
+        }
+    }
+
+    // MARK: Check
+
+    /// The model report and rule advice, remade when the model, placement or settings changed.
+    func refreshCheck() {
+        guard let m = model else { report = nil; advice = []; return }
+        let key = signature
+        guard key != reportKey else { return }
+        reportKey = key
+        let angle = SliceSettings.number("supportAngle")
+        Task {
+            let r = await Task.detached { SliceCheck.report(m, supportAngle: angle) }.value
+            guard reportKey == key else { return }
+            report = r
+            advice = SliceAdvisor.rules(r, SliceSettings.current)
+        }
+    }
+
+    /// Applies one suggestion (and redoes the advice).
+    func apply(_ a: SliceAdvice) {
+        guard let k = a.key, let v = a.value else { return }
+        set(.number(v), for: k)
+        claude?.suggestions.removeAll { $0.key == k }
+        refreshCheck()
+    }
+
+    func askClaude() {
+        guard let r = report, !claudeBusy else { return }
+        claudeBusy = true
+        claudeError = nil
+        let body = SliceAdvisor.requestBody(report: r, settings: SliceSettings.current, rules: advice, modelName: model?.name ?? "Model")
+        Task {
+            do {
+                let text = try await AIService.shared.claude(body)
+                claude = try SliceAdvisor.parse(text, current: SliceSettings.current)
+            } catch {
+                claudeError = error.localizedDescription
+            }
+            claudeBusy = false
+        }
+    }
+
+    /// Will it print? for the current slice.
+    private func runPrintCheck() {
+        guard let tp = toolpath, let res = result, let m = model else { printCheck = nil; return }
+        let s = SliceSettings.current, angle = SliceSettings.number("supportAngle")
+        Task {
+            let rep = await Task.detached { PrintCheck.run(tp, report: SliceCheck.report(m, supportAngle: angle), settings: s, grams: res.grams, seconds: res.seconds) }.value
+            if result?.signature == res.signature { printCheck = rep }
+        }
+    }
+
+    func runStrength(_ load: StrengthTest.Load, newtons: Double, angle: Double) {
+        guard let tp = toolpath else { return }
+        let lw = Float(SliceSettings.number("lineWidth")), mat = SliceSettings.string("material")
+        Task {
+            strength = await Task.detached { StrengthTest.run(tp, lineWidth: lw, material: mat, load: load, newtons: Float(newtons), angle: Float(angle)) }.value
         }
     }
 

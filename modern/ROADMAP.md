@@ -85,6 +85,12 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] C8. Print plate / Upload only, ElegooSlicer-style file name, header and 144 × 144 thumbnail; slicing carries
       on in the background with progress on the dashboard.
 
+- [x] C9. The plate in 3D, as in the iPad app and OrcaSlicer: drag the model to move it, twist to turn it, Orca's
+      toolbar (Move, Rotate, Scale, Lay on face, Auto-orient, Centre, Reset) with exact X / Y, turn, tips and 45° leans,
+      scale % or W / D / H in mm (locked or stretched), fit to the plate; red when off the plate; views (top, front,
+      side, fit). Preview gets Orca's vertical layer slider with ▲▼, a slider through the moves of a layer, and a legend.
+- [ ] C10. More than one model on the plate (arrange, copies).
+
 ### E. Design page: Tinkercad ideas (from the user's Tinkercad screenshots)
 - [x] E1. Select tool does everything by hand: white corner handles size the footprint, black edge handles stretch
       one side, the top handle sets the height (opposite side stays, snapped), the cone lifts it (shadow on the
@@ -103,6 +109,26 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] E8. Ruler: place it and read the selection's distance from it, size and lift; tap a number to type it.
 - [x] E9. Shape generators: star, heart, twisted prism (vase), spring, bent pipe, each with its settings.
 - [x] E10. On-canvas Align and Mirror (dots and arrows on the selection, as in Tinkercad).
+
+### F. AI and print analysis (beyond legacy)
+Claude runs from the phone with the user's own API key (typed in the app, kept in the Keychain), or through the
+printer's AI relay (port 8092) when it is running. Nothing runs a local model on the Linux PC.
+- [x] F1. Describe it, get it (Design): type what you want, Claude builds it from the Design page's own shapes
+      (boxes, cylinders, holes…) as an editable group, placed on the plate or the workplane. "Change it" sends the
+      current shapes back with a new instruction.
+- [x] F2. Slice check (Slice): a geometry report for the placed model (overhangs, bridges, thin walls, tall and
+      narrow parts, first-layer contact), with rule-based advice that works offline; "Ask Claude" sends the report and
+      settings and returns suggested changes (support type, speeds, walls, adhesion…), each applied with one tap.
+- [x] F3. Speeds follow layer height: speeds are capped (and optionally raised) to the hotend's maximum volumetric
+      flow for the layer height and line width, per material.
+- [x] F4. Smart supports (beta): tree-style supports generated from the overhangs of the mesh, merged into branches,
+      with tips that touch the part lightly; Claude can suggest where and how dense.
+- [x] F5. Strength test (beta, not to be fully trusted): loads the sliced toolpath layer by layer (real walls and
+      infill), applies a push, pull or weight, and shows the weakest layer and a safety factor; layer lines are
+      treated as weaker than the lines themselves.
+- [x] F6. Will it print? (beta, not to be fully trusted): a success score from the slice (unsupported overhangs,
+      tipping, first-layer contact, thin towers, cooling, warping by material), with what to change.
+- [x] F7. Design library icons and descriptions match the shapes they add.
 
 ### D. Printers and connection
 - [ ] D1. SDCP (stock and OpenCentauri firmware): websocket status and commands, camera on port 3031, files and
