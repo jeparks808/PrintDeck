@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import Observation
+import UserNotifications
 import PrintDeckCore
 
 /// One temperature reading for the graphs.
@@ -37,6 +38,9 @@ final class PrinterStore {
     /// The last command's failure, shown as an alert.
     var actionError: String?
     private(set) var actionRunning = false
+    /// A job that just finished, failed, was cancelled or paused; shown as a banner until dismissed.
+    var jobEvent: JobEvent?
+    private var lastState: JobState?
 
     /// How long the graphs reach back.
     let historySpan: TimeInterval = 60
@@ -110,6 +114,7 @@ final class PrinterStore {
             lastError = nil
             lastUpdate = Date()
             record(s)
+            noticeJobChange(s)
             if !s.filename.isEmpty { loadMetadata(s.filename) }
         } catch {
             // Klippy restarting makes the object query fail while Moonraker still answers: keep trying quietly.
@@ -124,6 +129,35 @@ final class PrinterStore {
         history.append(TempSample(time: now, nozzle: s.nozzle?.temperature, bed: s.bed?.temperature, chamber: s.chamber))
         let cutoff = now.addingTimeInterval(-historySpan - 5)   // a little extra so the line reaches the left edge
         if let first = history.firstIndex(where: { $0.time >= cutoff }), first > 0 { history.removeFirst(first) }
+    }
+
+    // MARK: Job alerts
+
+    struct JobEvent: Equatable {
+        let title: String
+        let detail: String
+        let state: JobState
+    }
+
+    /// Says when a print ends or pauses: a banner in the app, and a notification (shown even with the app open).
+    private func noticeJobChange(_ s: PrinterSnapshot) {
+        defer { lastState = s.state }
+        guard let was = lastState, was != s.state, was.isActive || s.state == .paused else { return }
+        let name = s.filename.isEmpty ? "The print" : (s.filename as NSString).lastPathComponent
+        let event: JobEvent? = switch s.state {
+        case .complete: JobEvent(title: "Print finished", detail: name, state: s.state)
+        case .error: JobEvent(title: "Print failed", detail: s.message.isEmpty ? name : "\(name): \(s.message)", state: s.state)
+        case .cancelled: JobEvent(title: "Print cancelled", detail: name, state: s.state)
+        case .paused: JobEvent(title: "Print paused", detail: s.message.isEmpty ? name : "\(name): \(s.message)", state: s.state)
+        default: nil
+        }
+        guard let event else { return }
+        jobEvent = event
+        let content = UNMutableNotificationContent()
+        content.title = event.title
+        content.body = event.detail
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "job", content: content, trigger: nil))
     }
 
     // MARK: Files
@@ -186,6 +220,22 @@ final class PrinterStore {
     func setSpeed(_ pct: Int) { run { try await $0.setSpeedPercent(pct) } }
     func setPartFan(_ v: Double) { run { try await $0.setPartFan(v) } }
     func setFan(_ name: String, _ v: Double) { run { try await $0.setGenericFan(name, v) } }
+    func jog(_ axis: String, _ mm: Double) { run { try await $0.jog(axis, mm) } }
+    func home(_ axes: String = "") { run { try await $0.home(axes) } }
+    func adjustZOffset(_ mm: Double) {
+        let busy = state.isActive
+        run { try await $0.adjustZOffset(mm, moveNow: busy) }
+    }
+    func motorsOff() { run { try await $0.motorsOff() } }
+    func firmwareRestart() { run { try await $0.firmwareRestart() } }
+    func preheat(nozzle: Int, bed: Int) {
+        run {
+            try await $0.setNozzleTarget(nozzle)
+            try await $0.setBedTarget(bed)
+        }
+    }
+    func coolDown() { preheat(nozzle: 0, bed: 0) }
+
     func setLight(_ on: Bool) {
         let o = objects
         run { try await $0.setLight(o, on: on) }

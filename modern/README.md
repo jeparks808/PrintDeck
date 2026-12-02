@@ -21,6 +21,16 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
 - **Bed mesh:** the probed mesh in 2D and 3D, drawn on the Centauri Carbon's real plate with Front / Back / Left /
   Right marked.
 - **Files:** the printer's G-code, with the slicer details and thumbnail, and **Print this file** (it asks first).
+- **Move / Home:** the head's position and which axes are homed, jog X / Y / Z with a choice of step, Home All / X / Y / Z,
+  Z offset in 0.02 mm steps (also during a print), Preheat PLA or PETG, Cool down, Motors off, and Restart firmware
+  when Klipper is down. The same commands the iPad app sends.
+- **Printer screen:** the printer's own touchscreen, which you can tap and scroll, through PrintDeck's screen mirror
+  service on the printer (`tools/screen-mirror/install.sh <printer-ip>`).
+- **Camera:** tap the camera card for a full-screen view (pinch to zoom, double-tap to reset), with the case light switch.
+- **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
+  open).
+
+See [ROADMAP.md](ROADMAP.md) for what's next.
 
 ## Layout
 - `Sources/PrintDeckCore`: printer communication and models (`MoonrakerClient`, `PrinterSnapshot`, MJPEG splitter).

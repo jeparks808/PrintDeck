@@ -5,6 +5,7 @@ import PrintDeckCore
 struct DashboardView: View {
     @Environment(PrinterStore.self) private var store
     @State private var showConnect = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private let columns = [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)]
 
@@ -16,8 +17,25 @@ struct DashboardView: View {
                     ConnectingBanner()
                         .padding(.horizontal)
                 }
+                if let e = store.jobEvent {
+                    JobEventBanner(event: e) { store.jobEvent = nil }
+                        .padding(.horizontal)
+                }
                 LazyVGrid(columns: columns, spacing: 14) {
-                    Card { CameraView(url: store.cameraStream).clipShape(RoundedRectangle(cornerRadius: 10)) }
+                    Card {
+                        NavigationLink(value: Route.camera) {
+                            CameraView(url: store.cameraStream).clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.caption.weight(.semibold))
+                                        .padding(6)
+                                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                        .foregroundStyle(.white)
+                                        .padding(6)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                    }
                     JobCard()
                     TemperatureCard()
                     if store.snapshot?.lanes.isEmpty == false { CanvasCard() }
@@ -32,8 +50,16 @@ struct DashboardView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { StatePill(state: store.state, connected: store.connected) }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    // A portrait iPhone has room for three buttons: Printer screen moves into the menu there.
+                    NavigationLink(value: Route.machine) { Label("Move / Home", systemImage: "move.3d") }
+                    if sizeClass == .regular {
+                        NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
+                    }
                     NavigationLink(value: Route.files) { Label("Files", systemImage: "folder") }
                     Menu {
+                        if sizeClass != .regular {
+                            NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
+                        }
                         Button("Change printer…", systemImage: "printer") { showConnect = true }
                     } label: { Label("More", systemImage: "ellipsis.circle") }
                 }
@@ -45,6 +71,9 @@ struct DashboardView: View {
                 case .files: FilesView()
                 case .bedMesh: MeshView()
                 case .temperatures: TemperaturesView()
+                case .machine: MachineView()
+                case .screen: ScreenMirrorView()
+                case .camera: FullCameraView()
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -61,6 +90,82 @@ enum Route: Hashable {
     case files
     case bedMesh
     case temperatures
+    case machine
+    case screen
+    case camera
+}
+
+/// "Print finished" and friends, until you dismiss it.
+struct JobEventBanner: View {
+    let event: PrinterStore.JobEvent
+    let dismiss: () -> Void
+    private var look: (String, Color) {
+        switch event.state {
+        case .complete: ("checkmark.circle.fill", .green)
+        case .error: ("exclamationmark.octagon.fill", .red)
+        case .paused: ("pause.circle.fill", .yellow)
+        default: ("xmark.circle.fill", .orange)
+        }
+    }
+
+    var body: some View {
+        let (icon, color) = look
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.title2).foregroundStyle(color)
+            VStack(alignment: .leading) {
+                Text(event.title).font(.headline)
+                Text(event.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Button("Dismiss", systemImage: "xmark", action: dismiss).labelStyle(.iconOnly)
+        }
+        .padding()
+        .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.top)
+    }
+}
+
+/// The camera on its own, as big as the screen allows (turn the phone for landscape).
+/// Pinch to zoom, drag to look around while zoomed, double-tap to go back to the whole picture.
+struct FullCameraView: View {
+    @Environment(PrinterStore.self) private var store
+    @State private var zoom: CGFloat = 1
+    @State private var baseZoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            CameraView(url: store.cameraStream)
+                .scaleEffect(zoom)
+                .offset(offset)
+                .gesture(MagnifyGesture()
+                    .onChanged { zoom = min(5, max(1, baseZoom * $0.magnification)) }
+                    .onEnded { _ in
+                        baseZoom = zoom
+                        if zoom == 1 { offset = .zero; baseOffset = .zero }
+                    })
+                .simultaneousGesture(DragGesture()
+                    .onChanged { g in
+                        guard zoom > 1 else { return }
+                        offset = CGSize(width: baseOffset.width + g.translation.width,
+                                        height: baseOffset.height + g.translation.height)
+                    }
+                    .onEnded { _ in baseOffset = offset })
+                .onTapGesture(count: 2) {
+                    withAnimation(.snappy) { zoom = 1; baseZoom = 1; offset = .zero; baseOffset = .zero }
+                }
+        }
+        .clipped()
+        .navigationTitle("Camera")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let on = store.snapshot?.lightOn {
+                Button(on ? "Light off" : "Light on", systemImage: on ? "lightbulb.fill" : "lightbulb") { store.setLight(!on) }
+            }
+        }
+    }
 }
 
 struct ConnectingBanner: View {

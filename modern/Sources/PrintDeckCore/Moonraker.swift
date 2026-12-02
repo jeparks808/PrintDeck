@@ -64,7 +64,7 @@ public struct PrinterObjects: Sendable, Equatable {
     /// The objects (and fields) the dashboard polls.
     public var queryObjects: [String] {
         var o = ["print_stats", "extruder", "heater_bed", "virtual_sdcard", "display_status", "gcode_move",
-                 "toolhead", "webhooks"]
+                 "toolhead", "webhooks", "stepper_enable"]
         if hasPartFan { o.append("fan") }
         if let chamberSensor { o.append(chamberSensor) }
         if let auxFan { o.append("fan_generic " + auxFan) }
@@ -187,6 +187,10 @@ public struct MoonrakerClient: Sendable {
         let tool = J.dict(s, "toolhead")
         p.homedAxes = J.string(tool, "homed_axes") ?? ""
         p.position = (J.array(tool, "position") ?? []).compactMap { J.double($0) }
+        if let origin = J.array(move, "homing_origin"), origin.count > 2 { p.zOffset = J.double(origin[2]) }
+        if let steppers = J.dict(J.dict(s, "stepper_enable"), "steppers") {
+            p.motorsOn = steppers.values.contains { ($0 as? Bool) == true }
+        }
 
         if !objects.lanes.isEmpty, let afc = J.dict(s, "AFC") {
             p.afcState = J.string(afc, "current_state")
@@ -326,6 +330,19 @@ public struct MoonrakerClient: Sendable {
     public func gcode(_ script: String, timeout: TimeInterval = 30) async throws {
         _ = try await call("POST", "/printer/gcode/script", [URLQueryItem(name: "script", value: script)], timeout: timeout)
     }
+
+    /// Moves one axis by `mm` relative to where it is (Z slower than X/Y), then goes back to absolute moves.
+    public func jog(_ axis: String, _ mm: Double) async throws {
+        try await gcode(String(format: "G91\nG1 %@%.3f F%d\nG90", axis, mm, axis == "Z" ? 600 : 6000))
+    }
+    /// Homes the given axes ("X", "Y", "Z"), or all of them when empty.
+    public func home(_ axes: String = "") async throws { try await gcode(axes.isEmpty ? "G28" : "G28 " + axes) }
+    /// Nudges the Z offset; while printing, the nozzle moves at once (`MOVE=1`).
+    public func adjustZOffset(_ mm: Double, moveNow: Bool) async throws {
+        try await gcode(String(format: "SET_GCODE_OFFSET Z_ADJUST=%.3f%@", mm, moveNow ? " MOVE=1" : ""))
+    }
+    public func motorsOff() async throws { try await gcode("M84") }
+    public func firmwareRestart() async throws { _ = try await call("POST", "/printer/firmware_restart") }
 
     public func setNozzleTarget(_ c: Int) async throws { try await gcode("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=\(c)") }
     public func setBedTarget(_ c: Int) async throws { try await gcode("SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=\(c)") }
