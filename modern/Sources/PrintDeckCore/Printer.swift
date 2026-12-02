@@ -98,8 +98,12 @@ public func splitAddress(_ address: String) -> (host: String, port: Int?)? {
 public enum PrinterConnector {
     /// Finds out what answers at `address` and returns a client for it: Moonraker (on the given port, or 80 then
     /// 7125), else SDCP (on the given port, or 3030). Throws the first kind's error when nothing answers.
-    public static func connect(_ address: String, meshHelper: String? = nil) async throws -> any PrinterClient {
+    public static func connect(_ address: String, meshHelper: String? = nil, prefer: PrinterKind? = nil) async throws -> any PrinterClient {
         guard let (host, port) = splitAddress(address) else { throw PrinterError.badAddress(address) }
+        if prefer == .sdcp {   // what answered last time first: no wait for a Moonraker that isn't there
+            let s = SDCPClient(host: host, port: port ?? 3030, meshHelper: meshHelper)
+            if (try? await s.open()) != nil { return s }
+        }
         var firstError: Error?
         let moonPorts = port.map { [$0] } ?? [80, 7125]
         for p in moonPorts {

@@ -6,6 +6,7 @@ import PrintDeckCore
 //   swift run pdcli 192.168.0.185          status once
 //   swift run pdcli 192.168.0.185 watch    status every 2 s
 //   swift run pdcli 192.168.0.185 files    newest files
+//   swift run pdcli discover [udp-port]    printers on the network (SDCP discovery port, default 3000)
 //   swift run pdcli toolpath <file.gcode>  parse a local G-code file and time it
 //   swift run pdcli library <dir>          every Design library item as an STL (to check pictures and names)
 //   swift run pdcli supports <model> <out.stl>  a model (file or built-in name) with smart supports
@@ -44,6 +45,17 @@ if args.first == "library", let dir = args.dropFirst().first {
         try ModelFile.writeSTL(s.worldTriangles(), to: out.appendingPathComponent(name + ".stl"))
         print("\(name): \(s.title) — \(s.worldTriangles().count / 9) triangles")
     }
+    exit(0)
+}
+if args.first == "discover" {
+    // Printers on this computer's network (SDCP discovery on the given UDP port, default 3000, and Moonraker).
+    let port = args.dropFirst().first.flatMap { UInt16($0) } ?? 3000
+    print("this computer: \(PrinterDiscovery.localIPv4() ?? "?")")
+    let t0 = Date()
+    for f in await PrinterDiscovery.scan(seconds: 3, sdcpPort: port) {
+        print("\(f.address)  \(f.kind.label)  \(f.name)  \(f.detail)")
+    }
+    print(String(format: "(%.1f s)", Date().timeIntervalSince(t0)))
     exit(0)
 }
 guard let address = args.first else {

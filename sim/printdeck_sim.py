@@ -27,6 +27,17 @@ P.add_argument("--discovery-port", type=int, default=0, help="also answer SDCP d
 P.add_argument("--gcode-dir", help="serve real G-code files with the same base names from here instead of the synthetic ones")
 A = P.parse_args()
 WS_PORT, VIDEO_PORT, THUMB_PORT = A.base, A.base + 1, A.base + 2
+
+def _public_host():
+    """The address a phone reaches the simulator on: the listening address, or this computer's LAN address."""
+    if A.host not in ("0.0.0.0", ""): return A.host
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.168.0.1", 9)); return s.getsockname()[0]
+    except OSError: return "127.0.0.1"
+    finally: s.close()
+PUBLIC = _public_host()
 MAINBOARD = "5151515151515151000000000000sim0"
 
 FILES = [
@@ -55,7 +66,7 @@ class Printer:
         self.history.append(self.task_record(FILES[1], str(uuid.uuid4()), now - 30000, now - 16700, 1, 291, 0))
 
     def task_record(self, f, tid, begin, end, status, layers, reason):
-        return {"Thumbnail": f"http://127.0.0.1:{THUMB_PORT}/thumb/{tid}.png", "TaskName": f["name"], "BeginTime": int(begin),
+        return {"Thumbnail": f"http://{PUBLIC}:{THUMB_PORT}/thumb/{tid}.png", "TaskName": f["name"], "BeginTime": int(begin),
                 "EndTime": int(end), "TaskStatus": status, "AlreadyPrintLayer": layers, "TaskId": tid, "ErrorStatusReason": reason,
                 "SliceInformation": {"total_layer_numbers": f["TotalLayers"], "print_time": f["secs"]}}
 
@@ -159,7 +170,7 @@ def handle(msg):
     elif cmd == 260:   # one file's details (the reply doesn't name the file)
         f = next((x for x in FILES if x["name"] == data.get("Url")), None)
         out.append(response(260, {"Ack": 0, "FileInfo": {"EstTime": f["secs"], "EstWeight": round(f["FileSize"] / 400000, 2),
-                    "Thumbnail": f"http://127.0.0.1:{THUMB_PORT}/thumb/file.png", "ColorMapping": []}} if f else {"Ack": 1}))
+                    "Thumbnail": f"http://{PUBLIC}:{THUMB_PORT}/thumb/file.png", "ColorMapping": []}} if f else {"Ack": 1}))
     elif cmd == 320: out.append(response(320, {"Ack": 0, "HistoryData": [h["TaskId"] for h in PR.history]}))
     elif cmd == 321:
         ids = data.get("Id") or []
@@ -266,7 +277,8 @@ class Discovery(asyncio.DatagramProtocol):
         if data.strip() != b"M99999": return
         a = ATTRS["Attributes"]
         reply = {"Id": str(uuid.uuid4()), "Data": {k: a[k] for k in ("Name", "MachineName", "BrandName", "MainboardID", "ProtocolVersion", "FirmwareVersion")}}
-        reply["Data"]["MainboardIP"] = A.host if A.host != "0.0.0.0" else ""
+        reply["Data"]["MainboardIP"] = PUBLIC
+        reply["Data"]["Port"] = WS_PORT   # not in the real reply (always 3030); lets PrintDeck find the simulator
         self.t.sendto(json.dumps(reply).encode(), addr)
 
 # --- camera + thumbnails --------------------------------------------------------------------------------------

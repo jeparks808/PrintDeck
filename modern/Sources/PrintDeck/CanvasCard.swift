@@ -88,12 +88,14 @@ struct CanvasView: View {
                         tile("Feeding", lanes.first { $0.inToolhead }.map { "Slot \($0.number)" } ?? "None",
                              lanes.contains { $0.inToolhead } ? .orange : .secondary)
                         tile("Loaded", "\(lanes.filter(\.hasFilament).count) of \(lanes.count)", .primary)
-                        tile("State", s?.afcState ?? "–", .primary)
+                        if let st = s?.afcState { tile("State", st, .primary) }
+                        if let r = s?.autoRefill { tile("Auto-refill", r ? "On" : "Off", r ? .green : .secondary) }
                     }
                     if let m = s?.afcMessage, !m.isEmpty {
                         Label(m, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
                     }
-                    Text("Slots are set on the printer's own screen (or the Printer screen page): load, eject, colour and material.")
+                    Text(store.kind == .sdcp ? "Slots are set on the printer's own screen: Elegoo's firmware has no network command for them."
+                         : "Slots are set on the printer's own screen (or the Printer screen page): load, eject, colour and material.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -138,6 +140,9 @@ struct BigLaneTile: View {
             }
             if lane.hasFilament, !lane.color.isEmpty {
                 Text(lane.color.uppercased()).font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            if lane.hasFilament, let lo = lane.minNozzle, let hi = lane.maxNozzle, hi > 0 {
+                Text("Nozzle \(lo)–\(hi)°").font(.caption).foregroundStyle(.secondary)
             }
             if !lane.status.isEmpty { Text(lane.status).font(.caption).foregroundStyle(.secondary) }
             if lane.inToolhead {

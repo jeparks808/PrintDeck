@@ -14,7 +14,7 @@ public actor SDCPClient: PrinterClient {
     public nonisolated let host: String
     public nonisolated let port: Int
     public nonisolated var kind: PrinterKind { .sdcp }
-    nonisolated let meshHelper: String?
+    private var meshHelper: String?
     nonisolated let session: URLSession
 
     private var ws: WebSocketLink?
@@ -63,11 +63,16 @@ public actor SDCPClient: PrinterClient {
         Task { await self.receiveLoop(t) }
         do {
             _ = try await request(1, timeout: 4)
+            // The attributes (name, firmware) come in a message of their own just after the reply.
+            for _ in 0..<10 where attributes == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
         } catch {
             drop(PrinterError.nothingAnswered(host))
             throw PrinterError.nothingAnswered(host)
         }
     }
+
+    /// Where the bed mesh comes from (the meshbridge helper's URL), or nil.
+    public func setMeshHelper(_ url: String?) { meshHelper = url?.isEmpty == true ? nil : url }
 
     public func close() { drop(PrinterError.badReply("closed")) }
 

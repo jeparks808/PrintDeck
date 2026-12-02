@@ -134,14 +134,16 @@ struct ScreenMirrorView: View {
         _layout = AppStorage(wrappedValue: defaultLayout, layoutKey)
     }
 
-    private var needsScreen: Bool { layout != .cameraOnly }
+    /// Elegoo's firmware has no touchscreen service: camera only there.
+    private var shown: ScreenLayout { store.kind == .sdcp ? .cameraOnly : layout }
+    private var needsScreen: Bool { shown != .cameraOnly }
 
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width > geo.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                switch layout {
+                switch shown {
                 case .screenOnly:
                     ScreenSurface(mirror: mirror, interactive: true)
                 case .cameraOnly:
@@ -174,11 +176,13 @@ struct ScreenMirrorView: View {
             if let on = store.snapshot?.lightOn {
                 Button(on ? "Light off" : "Light on", systemImage: on ? "lightbulb.fill" : "lightbulb") { store.setLight(!on) }
             }
-            Menu {
-                Picker("Layout", selection: $layout) {
-                    ForEach(ScreenLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
-                }
-            } label: { Label("Layout", systemImage: layout.icon) }
+            if store.kind != .sdcp {
+                Menu {
+                    Picker("Layout", selection: $layout) {
+                        ForEach(ScreenLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                    }
+                } label: { Label("Layout", systemImage: layout.icon) }
+            }
         }
         .onAppear { if needsScreen { mirror.start(host: store.client?.host) } }
         .onChange(of: needsScreen) { _, on in if on { mirror.start(host: store.client?.host) } else { mirror.stop() } }

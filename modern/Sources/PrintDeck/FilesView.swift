@@ -38,11 +38,15 @@ struct FilesView: View {
                 }
                 .swipeActions(edge: .trailing) {
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = f }
-                    Button("Rename", systemImage: "pencil") { newName = f.displayName; renaming = f }
-                        .tint(.orange)
+                    if store.kind != .sdcp {   // Elegoo's firmware can't rename
+                        Button("Rename", systemImage: "pencil") { newName = f.displayName; renaming = f }
+                            .tint(.orange)
+                    }
                 }
                 .contextMenu {
-                    Button("Rename…", systemImage: "pencil") { newName = f.displayName; renaming = f }
+                    if store.kind != .sdcp {
+                        Button("Rename…", systemImage: "pencil") { newName = f.displayName; renaming = f }
+                    }
                     Button("Delete…", systemImage: "trash", role: .destructive) { deleting = f }
                 }
             }
@@ -187,13 +191,13 @@ struct FileDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { store.loadMetadata(file.path) }
         .task { if store.jobs.isEmpty { await store.loadHistory() } }
-        .confirmationDialog("Print \(file.displayName)?", isPresented: $confirmPrint, titleVisibility: .visible) {
-            Button("Print") {
+        .sheet(isPresented: $confirmPrint) {
+            PrintOptionsSheet(name: file.displayName, onPrint: {
+                confirmPrint = false
                 store.startPrint(file.path)
                 dismiss()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Make sure the plate is clear and the right filament is loaded.") }
+            }, onCancel: { confirmPrint = false })
+        }
     }
 }
 #endif

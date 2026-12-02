@@ -4,7 +4,6 @@ import PrintDeckCore
 
 struct DashboardView: View {
     @Environment(PrinterStore.self) private var store
-    @State private var showConnect = false
     @State private var confirmClear = false
     @AppStorage("PDCameraOn") private var cameraOn = true
     @AppStorage("PDKeepAwake") private var keepAwake = true
@@ -53,19 +52,19 @@ struct DashboardView: View {
                 .padding()
             }
             .background(Color(white: 0.06))
-            .navigationTitle(store.client?.host ?? "PrintDeck")
+            .navigationTitle(store.printerName ?? store.client?.host ?? "PrintDeck")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { StatePill(state: store.state, connected: store.connected) }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     // A portrait iPhone has room for three buttons: Printer screen moves into the menu there.
                     NavigationLink(value: Route.machine) { Label("Move / Home", systemImage: "move.3d") }
-                    if sizeClass == .regular {
+                    if sizeClass == .regular, store.kind != .sdcp {
                         NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
                     }
                     NavigationLink(value: Route.files) { Label("Files", systemImage: "folder") }
                     Menu {
-                        if sizeClass != .regular {
+                        if sizeClass != .regular, store.kind != .sdcp {
                             NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
                         }
                         NavigationLink(value: Route.design) { Label("Design", systemImage: "cube.transparent") }
@@ -75,7 +74,7 @@ struct DashboardView: View {
                         Button("Reconnect", systemImage: "arrow.clockwise") { store.reconnect() }
                         Button("Clear local cache…", systemImage: "trash") { confirmClear = true }
                         Divider()
-                        Button("Change printer…", systemImage: "printer") { showConnect = true }
+                        Button("Change printer…", systemImage: "printer") { store.showConnect = true }
                     } label: { Label("More", systemImage: "ellipsis.circle") }
                 }
             }
@@ -97,7 +96,7 @@ struct DashboardView: View {
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
-            .sheet(isPresented: $showConnect) { ConnectView(onDone: { showConnect = false }) }
+            .sheet(isPresented: $store.showConnect) { ConnectView(onDone: { store.showConnect = false }) }
             .fullScreenCover(isPresented: Binding(get: { store.jobAlert != nil }, set: { if !$0 { store.jobAlert = nil } })) {
                 if let e = store.jobAlert { JobAlertView(event: e) { store.jobAlert = nil } }
             }

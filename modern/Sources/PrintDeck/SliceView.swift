@@ -96,16 +96,16 @@ private struct SliceBar: View {
             }
             .controlSize(.large)
             if let u = store.uploading {
-                Text("Sending \(u)…").font(.caption).foregroundStyle(.secondary)
+                ProgressView(value: store.uploadProgress) { Text("Sending \(u)…").font(.caption).foregroundStyle(.secondary) }
             }
         }
         .padding()
         .background(Color(white: 0.11))
-        .confirmationDialog("Print this plate?", isPresented: $confirmPrint, titleVisibility: .visible) {
-            Button("Print") { if let r = s.result { upload(r, start: true) } }
-        } message: {
-            Text(store.state.isActive ? "The printer is busy; the file will be uploaded but may not start."
-                 : "Uploads \(s.result?.name ?? "the G-code") and starts printing.")
+        .sheet(isPresented: $confirmPrint) {
+            PrintOptionsSheet(name: s.result?.name ?? "the plate", canUploadOnly: true,
+                              onPrint: { confirmPrint = false; if let r = s.result { upload(r, start: true) } },
+                              onUploadOnly: { confirmPrint = false; if let r = s.result { upload(r, start: false) } },
+                              onCancel: { confirmPrint = false })
         }
     }
 

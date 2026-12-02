@@ -301,7 +301,8 @@ final class SliceStore {
 extension PrinterStore {
     /// What the slicer needs to know about this printer: COSMOS's macros and its optional fans and light.
     var slicePrinter: SlicePrinter {
-        SlicePrinter(cosmos: true, auxFan: objects.auxFan, chamberFan: objects.caseFan, caseLed: objects.caseLed)
+        objects.isSDCP ? SlicePrinter(cosmos: false)
+            : SlicePrinter(cosmos: true, auxFan: objects.auxFan, chamberFan: objects.caseFan, caseLed: objects.caseLed)
     }
 }
 #endif

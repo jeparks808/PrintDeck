@@ -33,7 +33,7 @@ struct MachineView: View {
                         StatusTile(name: "Part fan", value: pct(s?.partFan), hot: (s?.partFan ?? 0) > 0)
                         StatusTile(name: "Aux fan", value: pct(s?.auxFan), hot: (s?.auxFan ?? 0) > 0)
                         StatusTile(name: "Case fan", value: pct(s?.caseFan), hot: (s?.caseFan ?? 0) > 0)
-                        StatusTile(name: "Motors", value: s?.motorsOn == true ? "Powered" : s?.motorsOn == false ? "Off" : "–",
+                        StatusTile(name: store.kind == .sdcp ? "Motors" : "Motors", value: s?.motorsOn == true ? "Powered" : s?.motorsOn == false ? "Off" : "–",
                                    hot: s?.motorsOn == true)
                         StatusTile(name: "Z offset", value: s?.zOffset.map { String(format: "%.3f", abs($0) < 0.0005 ? 0 : $0) } ?? "–")
                         StatusTile(name: "Speed", value: "\(Int(((s?.speedFactor ?? 1) * 100).rounded()))%")
@@ -50,7 +50,9 @@ struct MachineView: View {
                             VStack(spacing: 2) {
                                 Text(axis).font(.caption.weight(.semibold)).foregroundStyle(homed ? .green : .secondary)
                                 Text(position(s, i)).font(.title3.monospacedDigit())
-                                Text(homed ? "Homed" : "Not homed").font(.caption2).foregroundStyle(.secondary)
+                                if store.kind != .sdcp {   // Elegoo's firmware doesn't say
+                                    Text(homed ? "Homed" : "Not homed").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -82,6 +84,13 @@ struct MachineView: View {
                 }
                 .disabled(!ready || busy)
 
+                if store.kind == .sdcp {
+                    Card(title: "Z offset") {
+                        LabeledContent("Z offset", value: s?.zOffset.map { String(format: "%.3f mm", abs($0) < 0.0005 ? 0 : $0) } ?? "–")
+                        Text("Elegoo's firmware has no network command for the Z offset: set it on the printer's screen.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
                 Card(title: "Z offset") {
                     HStack {
                         Button { store.adjustZOffset(-0.02) } label: { Label("Lower", systemImage: "arrow.down") }
@@ -96,6 +105,7 @@ struct MachineView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .disabled(!ready)
+                }
 
                 Card(title: "Heat") {
                     HStack(spacing: 8) {
@@ -108,6 +118,7 @@ struct MachineView: View {
                 }
                 .disabled(!ready)
 
+                if store.kind != .sdcp {   // no motors-off or restart command on Elegoo's firmware
                 Card(title: "Motors") {
                     if store.connected, s?.state == .notReady {
                         Button("Restart firmware", systemImage: "arrow.clockwise") { store.firmwareRestart() }
@@ -125,6 +136,7 @@ struct MachineView: View {
                         Text("Turning the motors off lets you move the head by hand; it has to be homed again afterwards.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
                 }
 
                 Card(title: "Print a file") {
@@ -156,7 +168,7 @@ struct MachineView: View {
                 Button("Print") { store.startPrint(f.path); printing = nil }
                 Button("Cancel", role: .cancel) { printing = nil }
             }
-        } message: { Text("Make sure the bed is clear.") }
+        } message: { Text("Make sure the bed is clear." + store.printOptionsNote) }
         .navigationTitle("Move / Home")
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -125,15 +125,20 @@ struct MeshView: View {
                     }
 
                     Text("Profile “\(m.profile)”, \(m.probed.first?.count ?? 0) × \(m.probed.count) points over "
-                         + String(format: "%.0f–%.0f × %.0f–%.0f mm.", m.minX, m.maxX, m.minY, m.maxY))
+                         + String(format: "%.0f–%.0f × %.0f–%.0f mm.", m.minX, m.maxX, m.minY, m.maxY)
+                         + (store.meshOrigin.map { " \($0)." } ?? ""))
                         .font(.footnote).foregroundStyle(.secondary)
+                    if store.kind == .sdcp { MeshSourceCard() }
                 }
                 .padding()
             } else {
                 ContentUnavailableView(store.meshLoading ? "Reading the mesh…" : "No bed mesh",
                                        systemImage: "square.grid.3x3",
-                                       description: Text("The printer has no mesh loaded. Run a bed mesh calibration on the printer first."))
-                    .padding(.top, 80)
+                                       description: Text(store.kind == .sdcp
+                                            ? "Elegoo's firmware keeps its mesh in its config files but can't send it over the network. Run the mesh helper on the printer, or paste a mesh."
+                                            : "The printer has no mesh loaded. Run a bed mesh calibration on the printer first."))
+                    .padding(.top, 60)
+                if store.kind == .sdcp { MeshSourceCard().padding() }
             }
         }
         .background(Color(white: 0.06))
@@ -145,6 +150,57 @@ struct MeshView: View {
         }
         .refreshable { await store.loadBedMesh() }
         .task { await store.loadBedMesh() }
+    }
+}
+
+/// Where the mesh comes from on Elegoo's firmware: the meshbridge helper on the printer
+/// (legacy/tools/install-meshbridge.sh), or a mesh pasted by hand.
+struct MeshSourceCard: View {
+    @Environment(PrinterStore.self) private var store
+    @State private var helper = ""
+    @State private var pasting = false
+    @State private var pasted = ""
+    @State private var pasteFailed = false
+
+    var body: some View {
+        Card(title: "Mesh source") {
+            TextField("http://printer:7140/mesh", text: $helper)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { store.meshHelper = helper.trimmingCharacters(in: .whitespaces) }
+            HStack {
+                Button("Use helper") {
+                    store.meshHelper = helper.trimmingCharacters(in: .whitespaces)
+                }
+                .disabled(helper.trimmingCharacters(in: .whitespaces) == store.meshHelper)
+                Spacer()
+                Button("Paste a mesh…", systemImage: "doc.on.clipboard") { pasted = UIPasteboard.general.string ?? ""; pasting = true }
+            }
+            .buttonStyle(.bordered)
+            if let e = store.meshError { Text(e).font(.caption).foregroundStyle(.orange) }
+            Text("The helper (meshbridge) reads the mesh the printer saved in its config files and serves it on port 7140. "
+                 + "Or paste a [bed_mesh] block from printer.cfg, a BED_MESH_OUTPUT dump, or the helper's JSON.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { helper = store.meshHelper.isEmpty ? "http://\(store.client?.host ?? "printer"):7140/mesh" : store.meshHelper }
+        .sheet(isPresented: $pasting) {
+            NavigationStack {
+                TextEditor(text: $pasted)
+                    .font(.caption.monospaced())
+                    .padding()
+                    .navigationTitle("Paste a mesh")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pasting = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Use it") { if store.pasteMesh(pasted) { pasting = false } else { pasteFailed = true } }
+                        }
+                    }
+                    .alert("That isn't a bed mesh", isPresented: $pasteFailed) { Button("OK") {} } message: {
+                        Text("Paste a [bed_mesh …] section with its points, a BED_MESH_OUTPUT grid, or JSON.")
+                    }
+            }
+        }
     }
 }
 
