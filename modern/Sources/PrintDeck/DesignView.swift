@@ -21,6 +21,8 @@ struct DesignView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 CanvasHost(canvas: m.canvas).ignoresSafeArea(edges: .horizontal)
+                    .overlay { DimensionLabels(labels: m.labels) }
+                    .overlay(alignment: .bottomLeading) { ViewControls(canvas: m.canvas, hasSelection: !m.selection.isEmpty).padding(8) }
                 topBar(m)
                 if let r = m.readout { Text(r).font(.callout.bold()).padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white).padding(.top, 92) }
@@ -53,6 +55,16 @@ struct DesignView: View {
         .onChange(of: m.selection) { _, sel in if !sel.isEmpty, tab == 0 { tab = 1 } else if sel.isEmpty, tab != 0 { tab = 0 } }
         .onAppear { consumePending() }
         .onChange(of: store.pendingModel) { consumePending() }
+        .onChange(of: m.valueRequest) { _, r in
+            guard let r else { return }
+            m.valueRequest = nil
+            switch r {
+            case .size(let a): promptText = m.single.map { DesignCanvas.g($0.axisLengths[a]) } ?? ""
+            case .position(let a): promptText = DesignCanvas.g(m.position(a))
+            default: promptText = ""
+            }
+            prompt = r
+        }
         .sheet(item: $sheet) { s in
             NavigationStack {
                 switch s {
@@ -130,6 +142,7 @@ struct DesignView: View {
                 Toggle(isOn: $m.multiSelect) { Label("Select more", systemImage: "checklist") }
                     .toggleStyle(.button).buttonStyle(.bordered).controlSize(.small)
                 Spacer()
+                if m.gizmo == 0, !m.selection.isEmpty { InfoChip(text: "Handles size · cone lifts · arrows turn · tap a handle to type") }
                 if m.gizmo == 2, !m.selection.isEmpty { InfoChip(text: "Rotation  " + DesignShape.rotationText(m.selected)) }
                 if m.gizmo == 3 { InfoChip(text: scaleText(m)) }
                 Spacer()
@@ -148,6 +161,57 @@ struct DesignView: View {
         _ = m.revision
         guard let p = m.canvas.scalePercent() else { return "Select one shape to scale it" }
         return "X \(DesignCanvas.g(p.x)) %  Y \(DesignCanvas.g(p.y)) %  Z \(DesignCanvas.g(p.z)) %" + (m.uniformScale ? "  ·  uniform" : "")
+    }
+}
+
+/// The sizes beside the selection while dragging a Select handle.
+private struct DimensionLabels: View {
+    let labels: [CanvasLabel]
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(labels) { l in
+                Text(l.text)
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(l.hot ? Color.white : Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(.black)
+                    .overlay { if l.hot { RoundedRectangle(cornerRadius: 4).stroke(Color.orange, lineWidth: 1.5) } }
+                    .position(l.point)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Home, fit, the view from each side and zoom, down the canvas's left edge (Tinkercad's view controls).
+private struct ViewControls: View {
+    let canvas: DesignCanvas
+    let hasSelection: Bool
+    var body: some View {
+        VStack(spacing: 8) {
+            Menu {
+                Button("Top") { canvas.look(azimuth: 0, elevation: 1.55) }
+                Button("Front") { canvas.look(azimuth: 0, elevation: 0.05) }
+                Button("Back") { canvas.look(azimuth: .pi, elevation: 0.05) }
+                Button("Left") { canvas.look(azimuth: -.pi / 2, elevation: 0.05) }
+                Button("Right") { canvas.look(azimuth: .pi / 2, elevation: 0.05) }
+                Button("Angled") { canvas.look(azimuth: -0.55, elevation: 0.62) }
+            } label: { round("cube") }
+                .accessibilityLabel("View from")
+            Button { canvas.fitView() } label: { round("house") }.accessibilityLabel("Home view")
+            Button { canvas.fitSelection() } label: { round("viewfinder") }
+                .accessibilityLabel(hasSelection ? "Fit the selection" : "Fit everything")
+            Button { canvas.zoom(0.8) } label: { round("plus") }.accessibilityLabel("Zoom in")
+            Button { canvas.zoom(1.25) } label: { round("minus") }.accessibilityLabel("Zoom out")
+        }
+    }
+
+    private func round(_ icon: String) -> some View {
+        Image(systemName: icon).font(.system(size: 16, weight: .semibold))
+            .frame(width: 40, height: 40)
+            .background(.ultraThinMaterial, in: Circle())
+            .foregroundStyle(.white)
     }
 }
 
@@ -368,6 +432,12 @@ private struct EditPanel: View {
                         Text("Hole").tag(1)
                     }
                     .pickerStyle(.segmented).frame(width: 130)
+                    Button { m.setLocked(!m.selectionLocked) } label: {
+                        Image(systemName: m.selectionLocked ? "lock.fill" : "lock.open")
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .tint(m.selectionLocked ? .orange : .gray)
+                    .accessibilityLabel(m.selectionLocked ? "Unlock" : "Lock")
                 }
                 HStack(spacing: 8) {
                     ForEach(DesignModel.colors.indices, id: \.self) { i in

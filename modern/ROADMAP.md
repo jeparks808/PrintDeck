@@ -85,6 +85,22 @@ Everything the iPad app does that the modern app still lacks, from a feature-by-
 - [x] C8. Print plate / Upload only, ElegooSlicer-style file name, header and 144 × 144 thumbnail; slicing carries
       on in the background with progress on the dashboard.
 
+### E. Design page: Tinkercad ideas (from the user's Tinkercad screenshots)
+- [x] E1. Select tool does everything by hand: white corner handles size the footprint, black edge handles stretch
+      one side, the top handle sets the height (opposite side stays, snapped), the cone lifts it (shadow on the
+      plate), curved arrows turn it; sizes show beside the box while dragging; tap a handle to type the number.
+      Move / Rotate / Scale stay as the precision tools.
+- [x] E2. View controls on the canvas: view from top / front / back / left / right / angled, home, fit the
+      selection, zoom in and out.
+- [x] E3. Lock a shape (padlock): it can be picked but not moved, sized or turned by hand.
+- [ ] E4. Hide shapes and Show all.
+- [ ] E5. Shape library by category with search and favourites (basic shapes, hardware, your parts, models).
+- [ ] E6. Letters and numbers (text as a shape).
+- [ ] E7. Workplane: drop a temporary plate on any face and build on it.
+- [ ] E8. Ruler: place it and read distances from it to each shape.
+- [ ] E9. Shape generators: springs, coils, bent pipes, stacks and the like, with sliders.
+- [ ] E10. On-canvas Align and Mirror (dots and arrows on the selection, as in Tinkercad).
+
 ### D. Printers and connection
 - [ ] D1. SDCP (stock and OpenCentauri firmware): websocket status and commands, camera on port 3031, files and
       history, so the app works on a Centauri Carbon without COSMOS.

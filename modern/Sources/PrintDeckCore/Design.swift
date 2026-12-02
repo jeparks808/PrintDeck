@@ -174,6 +174,8 @@ public struct DesignShape: Sendable, Identifiable {
     public internal(set) var children: [DesignShape]?
     public internal(set) var mesh: MeshData
     public var hole = false
+    /// Locked (Tinkercad's padlock): it can be picked, but not moved, sized or turned by hand.
+    public var locked = false
     /// 0xRRGGBB
     public var color: UInt32 = 0x3B8FE0
     public var matrix: Mat4 { didSet { bounds = Bounds() } }
@@ -797,6 +799,7 @@ extension DesignShape {
         if kind == "group", meshId == nil { meshId = DesignFiles.storeMesh(mesh) }
         if let id = meshId { d["meshId"] = id; if children == nil { d["meshName"] = meshName ?? "Model" } }
         if let o = options { d["options"] = o }
+        if locked { d["locked"] = true }
         if var kids = children {
             d["children"] = kids.indices.map { kids[$0].plist() }
             children = kids
@@ -852,6 +855,7 @@ extension DesignShape {
         }
         s.hole = (d["hole"] as? Bool) ?? ((d["hole"] as? NSNumber)?.boolValue ?? false)
         s.color = (d["color"] as? NSNumber)?.uint32Value ?? 0x3B8FE0
+        s.locked = (d["locked"] as? Bool) ?? ((d["locked"] as? NSNumber)?.boolValue ?? false)
         if let a = d["matrix"] as? [Any], a.count == 16 {
             s.matrix = Mat4(a.map { ($0 as? NSNumber)?.floatValue ?? Float(($0 as? Double) ?? 0) })
         }
