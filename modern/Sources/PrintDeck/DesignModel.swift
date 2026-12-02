@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import CoreText
 import PrintDeckCore
 
 /// The Design page's state: the open design, the selection, undo / redo, the canvas and the long jobs (grouping,
@@ -22,6 +23,11 @@ final class DesignModel {
     var busy: String?
     var progress: Double?
     var readout: String?
+    /// The canvas tool waiting for a tap (workplane, ruler, align, mirror).
+    var tool = DesignCanvas.Tool.none { didSet { if canvas.tool != tool { canvas.tool = tool } } }
+    private(set) var hasWorkplane = false
+    private(set) var hasRuler = false
+    var hiddenCount: Int { shapes.filter(\.hidden).count }
     var alert: (title: String, message: String)?
     /// Send to slicer's result.
     var exported: URL?
@@ -61,6 +67,12 @@ final class DesignModel {
         }
         canvas.readoutChanged = { [weak self] t in self?.readout = t }
         canvas.labelsChanged = { [weak self] l in self?.labels = l }
+        canvas.toolChanged = { [weak self] t in if self?.tool != t { self?.tool = t } }
+        canvas.workplaneChanged = { [weak self] on in self?.hasWorkplane = on }
+        canvas.rulerChanged = { [weak self] on in self?.hasRuler = on }
+        canvas.alignTapped = { [weak self] a, m in self?.align(axis: a, mode: m) }
+        canvas.mirrorTapped = { [weak self] a in self?.mirror(a) }
+        Self.setUpText()
         canvas.handleTapped = { [weak self] kind, axis in self?.valueRequest = kind == 0 ? .size(axis) : .position(axis) }
         Self.installTestHouse()
         let last = d.string(forKey: "PDDesignLast")
@@ -225,6 +237,10 @@ final class DesignModel {
     private func add(_ sh: DesignShape) {
         var sh = sh
         if !sh.hole { sh.color = Self.colors[nextColor % 6]; nextColor += 1 }
+        if let w = canvas.workplane {   // stand it on the workplane instead of the plate, centred where it meets the face
+            let c = (sh.worldMin + sh.worldMax) * 0.5
+            sh.matrix = w * .translation(-c.x, -c.y, -sh.worldMin.z) * sh.matrix
+        }
         remember()
         set(shapes + [sh], selecting: [shapes.count])
     }
@@ -470,7 +486,142 @@ final class DesignModel {
 
     func dropToPlate() { edit { var m = $0.matrix; m.m[14] -= $0.worldMin.z; $0.matrix = m } }
 
-    func selectAll() { select(IndexSet(integersIn: 0..<shapes.count)) }
+    func selectAll() { select(IndexSet(shapes.indices.filter { !shapes[$0].hidden })) }
+
+    // MARK: Hide, ruler
+
+    /// Hides the selection (Tinkercad's light bulb): not drawn, not picked, not sent to the slicer.
+    func hideSelection() {
+        edit { $0.hidden = true }
+        select([])
+    }
+
+    func showAll() {
+        guard hiddenCount > 0 else { return }
+        remember()
+        let was = Set(shapes.indices.filter { shapes[$0].hidden })
+        set(shapes.map { var x = $0; x.hidden = false; return x }, selecting: IndexSet(was))
+    }
+
+    /// A ruler number tapped: type it (10/11 distance from the ruler in X/Y, 12–14 size, 15 lift).
+    func labelTapped(_ id: Int) {
+        switch id {
+        case 10, 11: valueRequest = .ruler(id - 10)
+        case 12, 13, 14: if single != nil { valueRequest = .size(id - 12) }
+        case 15: valueRequest = .position(2)
+        default: break
+        }
+    }
+
+    func rulerOffset(_ a: Int) -> Float {
+        guard let r = canvas.ruler, let (lo, _) = bounds else { return 0 }
+        return lo[a] - r[a]
+    }
+
+    func setRulerOffset(_ v: Float, axis a: Int) {
+        let d = v - rulerOffset(a)
+        guard abs(d) > 1e-4 else { return }
+        edit { var m = $0.matrix; m.m[12 + a] += d; $0.matrix = m }
+    }
+
+    func clearWorkplane() { canvas.workplane = nil }
+    func putRulerAway() { canvas.ruler = nil }
+
+    // MARK: Text
+
+    static let fonts: [(name: String, title: String)] = [("HelveticaNeue-Bold", "Sans"), ("AvenirNext-Heavy", "Round"),
+        ("Georgia-Bold", "Serif"), ("Courier-Bold", "Typewriter"), ("MarkerFelt-Wide", "Marker"), ("Futura-CondensedExtraBold", "Condensed")]
+
+    /// Letters & numbers: the text's outlines from CoreText, extruded, as a shape on the plate.
+    func addText(_ text: String, font: String, height: Float, depth: Float) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard busy == nil, !t.isEmpty else { return }
+        busy = "Making the text…"
+        let (x, y) = freeSpot()
+        Task {
+            let r = await Task.detached { () -> Result<DesignShape, Error> in
+                Result {
+                    guard let tris = DesignParts.text(t, font: font, size: height, depth: depth) else { throw DesignError("Nothing to draw.") }
+                    return try DesignShape.fromTriangles(tris, name: "“\(t.prefix(24))”", x: x, y: y)
+                }
+            }.value
+            busy = nil
+            switch r {
+            case .success(let s): add(s)
+            case .failure(let e): alert = ("Couldn't make the text", e.localizedDescription)
+            }
+        }
+    }
+
+    private static func setUpText() {
+        guard DesignParts.textOutlines == nil else { return }
+        DesignParts.textOutlines = { text, font, size in
+            // size is the capital letters' height in mm
+            let probe = CTFontCreateWithName(font as CFString, 100, nil)
+            let cap = max(1, CTFontGetCapHeight(probe))
+            let f = CTFontCreateWithName(font as CFString, CGFloat(size) * 100 / cap, nil)
+            var out: [[SIMD2<Float>]] = []
+            let lines = text.components(separatedBy: "\n")
+            for (row, str) in lines.enumerated() {
+                let attr = NSAttributedString(string: str, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): f])
+                let line = CTLineCreateWithAttributedString(attr)
+                let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+                let baseY = -CGFloat(row) * CGFloat(size) * 1.5
+                for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+                    let n = CTRunGetGlyphCount(run)
+                    var glyphs = [CGGlyph](repeating: 0, count: n), pos = [CGPoint](repeating: .zero, count: n)
+                    CTRunGetGlyphs(run, CFRange(location: 0, length: n), &glyphs)
+                    CTRunGetPositions(run, CFRange(location: 0, length: n), &pos)
+                    let attrs = CTRunGetAttributes(run) as NSDictionary
+                    let runFont = (attrs[kCTFontAttributeName as String] as! CTFont?) ?? f
+                    for k in 0..<n {
+                        var tr = CGAffineTransform(translationX: pos[k].x - width / 2, y: pos[k].y + baseY)
+                        guard let path = CTFontCreatePathForGlyph(runFont, glyphs[k], &tr) else { continue }
+                        out += Self.flatten(path)
+                    }
+                }
+            }
+            return out
+        }
+    }
+
+    /// A glyph's path as closed polylines (curves in short steps).
+    nonisolated static func flatten(_ path: CGPath) -> [[SIMD2<Float>]] {
+        var out: [[SIMD2<Float>]] = [], cur: [SIMD2<Float>] = []
+        var last = CGPoint.zero
+        func pt(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float(p.x), Float(p.y)) }
+        path.applyWithBlock { e in
+            let el = e.pointee, ps = el.points
+            switch el.type {
+            case .moveToPoint:
+                if cur.count >= 3 { out.append(cur) }
+                cur = [pt(ps[0])]; last = ps[0]
+            case .addLineToPoint:
+                cur.append(pt(ps[0])); last = ps[0]
+            case .addQuadCurveToPoint:
+                for i in 1...6 {
+                    let t = CGFloat(i) / 6, u = 1 - t
+                    cur.append(pt(CGPoint(x: u * u * last.x + 2 * u * t * ps[0].x + t * t * ps[1].x,
+                                          y: u * u * last.y + 2 * u * t * ps[0].y + t * t * ps[1].y)))
+                }
+                last = ps[1]
+            case .addCurveToPoint:
+                for i in 1...8 {
+                    let t = CGFloat(i) / 8, u = 1 - t
+                    let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+                    cur.append(pt(CGPoint(x: a * last.x + b * ps[0].x + c * ps[1].x + d * ps[2].x,
+                                          y: a * last.y + b * ps[0].y + c * ps[1].y + d * ps[2].y)))
+                }
+                last = ps[2]
+            case .closeSubpath:
+                if cur.count >= 3 { out.append(cur) }
+                cur = []
+            @unknown default: break
+            }
+        }
+        if cur.count >= 3 { out.append(cur) }
+        return out
+    }
 
     // MARK: Group
 
@@ -580,11 +731,11 @@ final class DesignModel {
 
     // MARK: Send to slicer
 
-    var looseHoles: Int { shapes.filter(\.hole).count }
+    var looseHoles: Int { shapes.filter { $0.hole && !$0.hidden }.count }
 
     func sendToSlicer() {
         guard busy == nil, !shapes.isEmpty else { return }
-        guard shapes.contains(where: { !$0.hole }) else {
+        guard shapes.contains(where: { !$0.hole && !$0.hidden }) else {
             alert = ("Nothing to print", "The design only has holes. Make a shape solid, or group the holes with the shapes they should cut.")
             return
         }
