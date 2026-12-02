@@ -1,0 +1,27 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          printdeck-ai
+# Required-Start:    $network
+# Default-Start:     2 3 4 5
+# Description:       PrintDeck AI model service (port 8092)
+### END INIT INFO
+# Installed by PrintDeck's tools/ai-relay/install.sh. Remove with: install.sh <printer-ip> --remove
+DAEMON=/usr/bin/python3
+SCRIPT=/data/printdeck/printdeck-ai.py
+PIDFILE=/var/run/printdeck-ai.pid
+case "$1" in
+    start)
+        [ -f "$SCRIPT" ] || exit 0
+        start-stop-daemon -S -b -m -p $PIDFILE -x $DAEMON -- $SCRIPT 8092
+        ;;
+    stop)
+        start-stop-daemon -K -p $PIDFILE -x $DAEMON 2>/dev/null; rm -f $PIDFILE
+        ;;
+    restart)
+        $0 stop; sleep 1; $0 start
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}"; exit 1
+        ;;
+esac
+exit 0

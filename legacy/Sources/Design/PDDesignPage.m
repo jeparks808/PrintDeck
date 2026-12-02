@@ -2,6 +2,7 @@
 #import "PDDesign.h"
 #import "PDDesignView.h"
 #import "PDSlicer.h"
+#import "PDPrinter.h"
 #import "PDViews.h"
 #import "PDUtil.h"
 #import <QuartzCore/QuartzCore.h>
@@ -707,6 +708,7 @@ static UIImage *PDSwatchImage(PDShape *s) {
 @property (nonatomic) float snap, turnStep;
 @property (nonatomic) int nextColor;
 // top bar
+@property (nonatomic, strong) UIButton *aiButton;   // AI…: a model from a description (PrintDeck AI on the printer)
 @property (nonatomic, strong) UIButton *backButton, *titleButton, *designsButton, *undoButton, *redoButton, *sliceButton, *multiButton;
 // palette
 @property (nonatomic, strong) UIScrollView *palette, *library;
@@ -776,6 +778,9 @@ static UIImage *PDSwatchImage(PDShape *s) {
 		[_titleButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
 		[_titleButton setTitleColor:PD_DIM forState:UIControlStateHighlighted];
 		[_titleButton addTarget:self action:@selector(rename) forControlEvents:UIControlEventTouchUpInside];
+		_aiButton = PDDButton(@"AI…", PD_ACCENT, 16);
+		[_aiButton addTarget:self action:@selector(askAI) forControlEvents:UIControlEventTouchUpInside];
+		[self addSubview:_aiButton];
 		_designsButton = PDDButton(@"Designs", PD_ACCENT, 16);
 		[_designsButton addTarget:self action:@selector(designsMenu:) forControlEvents:UIControlEventTouchUpInside];
 		_undoButton = PDDButton(@"Undo", PD_ACCENT, 16);
@@ -1059,7 +1064,8 @@ static UIImage *PDSwatchImage(PDShape *s) {
 	self.redoButton.frame = CGRectMake(CGRectGetMinX(self.sliceButton.frame) - 12 - 76, 12, 76, 44);
 	self.undoButton.frame = CGRectMake(CGRectGetMinX(self.redoButton.frame) - 8 - 76, 12, 76, 44);
 	self.designsButton.frame = CGRectMake(CGRectGetMinX(self.undoButton.frame) - 12 - 100, 12, 100, 44);
-	self.titleButton.frame = CGRectMake(CGRectGetMaxX(self.backButton.frame) + 16, 12, CGRectGetMinX(self.designsButton.frame) - CGRectGetMaxX(self.backButton.frame) - 28, 44);
+	self.aiButton.frame = CGRectMake(CGRectGetMinX(self.designsButton.frame) - 8 - 64, 12, 64, 44);
+	self.titleButton.frame = CGRectMake(CGRectGetMaxX(self.backButton.frame) + 16, 12, CGRectGetMinX(self.aiButton.frame) - CGRectGetMaxX(self.backButton.frame) - 28, 44);
 
 	CGFloat pw = 104, iw = 264;
 	self.paletteTabs.frame = CGRectMake(g, top, pw, 30);
@@ -1789,6 +1795,9 @@ static UIImage *PDSwatchImage(PDShape *s) {
 		[self exportAndSend];
 	} else if (a.tag == 20) {
 		[self download:[a textFieldAtIndex:0].text];
+	} else if (a.tag == 30) {
+		NSString *p = [[a textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		if ([p length]) [self generateModel:p];
 	} else if (a.tag == 21) {
 		NSString *n = [[a textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 		NSArray *sel = [self selectedShapes];
@@ -2094,6 +2103,127 @@ static NSArray *PDSortedAlong(NSArray *shapes, int axis) {
 	NSArray *next = [self.redoStack lastObject];
 	[self.redoStack removeLastObject];
 	[self setShapes:next selecting:nil];
+}
+
+#pragma mark AI
+
+// AI…: describe a model; PrintDeck AI on the printer (tools/ai-relay) asks Claude for it as basic shapes, and it
+// opens as a new design. COSMOS only (the service runs on the printer, which holds the API key).
+- (void)askAI {
+	if (self.busy) return;
+	PDPrinter *p = [PDPrinter shared];
+	if (!p.connected || !p.cosmos) {
+		[[[UIAlertView alloc] initWithTitle:@"AI needs the printer" message:@"AI… asks PrintDeck AI, a small service on a printer running COSMOS. Connect to the printer first." delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+		return;
+	}
+	UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"Make a model with AI"
+		message:@"Describe something simple, like “a phone stand” or “a pencil cup with a star on it”. Claude builds it from basic shapes, as a new design you can then edit."
+		delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Make it", nil];
+	a.alertViewStyle = UIAlertViewStylePlainTextInput;
+	a.tag = 30;
+	UITextField *tf = [a textFieldAtIndex:0];
+	tf.placeholder = @"A phone stand";
+	tf.accessibilityLabel = @"AI prompt";
+	tf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"PDDesignLastAIPrompt"];
+	[a show];
+}
+
+static uint32_t PDHexColor(NSString *s, uint32_t fallback) {
+	if ([s length] != 7 || ![s hasPrefix:@"#"]) return fallback;
+	unsigned v = 0;
+	return [[NSScanner scannerWithString:[s substringFromIndex:1]] scanHexInt:&v] ? (uint32_t)v : fallback;
+}
+
+static float PDNum(NSDictionary *d, NSString *k, float fallback) {
+	id v = [d objectForKey:k];
+	return [v respondsToSelector:@selector(floatValue)] ? [v floatValue] : fallback;
+}
+
+// The service's shapes as PDShapes; shapes sharing a group number > 0 are grouped, so their holes cut. Any thread.
++ (NSArray *)shapesFromAI:(NSArray *)list progress:(void (^)(float, int, int))progress {
+	NSMutableArray *loose = [NSMutableArray array];
+	NSMutableDictionary *groups = [NSMutableDictionary dictionary];   // group number -> shapes
+	NSMutableArray *order = [NSMutableArray array];                   // loose shapes and group numbers, in order
+	for (NSDictionary *d in list) {
+		if (![d isKindOfClass:[NSDictionary class]]) continue;
+		NSString *kind = [d objectForKey:@"kind"];
+		if (![[PDShape kinds] containsObject:kind]) continue;
+		GLKVector3 size = GLKVector3Make(MAX(0.2f, PDNum(d, @"width", 10)), MAX(0.2f, PDNum(d, @"depth", 10)), MAX(0.2f, PDNum(d, @"height", 10)));
+		float x = PDNum(d, @"x", 128), y = PDNum(d, @"y", 128), z = MAX(0, PDNum(d, @"z", 0));
+		PDShape *s = [PDShape shapeOfKind:kind size:size x:x y:y];
+		if (!s) continue;
+		GLKMatrix4 m = GLKMatrix4MakeTranslation(x, y, z + size.z / 2);
+		m = GLKMatrix4Rotate(m, GLKMathDegreesToRadians(PDNum(d, @"rotation", 0)), 0, 0, 1);
+		s.matrix = GLKMatrix4Scale(m, size.x, size.y, size.z);
+		s.hole = [[d objectForKey:@"hole"] boolValue];
+		s.color = PDHexColor([d objectForKey:@"color"], 0x3B8FE0);
+		NSNumber *g = [NSNumber numberWithInt:[[d objectForKey:@"group"] intValue]];
+		if ([g intValue] > 0) {
+			NSMutableArray *members = [groups objectForKey:g];
+			if (!members) { members = [NSMutableArray array]; [groups setObject:members forKey:g]; [order addObject:g]; }
+			[members addObject:s];
+		} else [order addObject:s];
+		[loose addObject:s];
+	}
+	NSMutableArray *out = [NSMutableArray array];
+	for (id o in order) {
+		if ([o isKindOfClass:[PDShape class]]) { [out addObject:o]; continue; }
+		NSArray *members = [groups objectForKey:o];
+		PDShape *g = [members count] > 1 ? [PDShape groupOf:members progress:progress] : nil;
+		if (g) [out addObject:g];
+		else for (PDShape *s in members) if (!s.hole || [members count] == 1) [out addObject:s];   // keep what's there
+	}
+	return out;
+}
+
+- (void)generateModel:(NSString *)prompt {
+	[[NSUserDefaults standardUserDefaults] setObject:prompt forKey:@"PDDesignLastAIPrompt"];
+	[self setBusy:YES message:@"Asking Claude for a model…"];
+	NSString *host = [PDPrinter shared].host;
+	__weak PDDesignPage *weakSelf = self;
+	void (^progress)(float, int, int) = ^(float f, int step, int steps) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			PDDesignPage *me = weakSelf;
+			if (!me.busy) return;
+			me.canvas.message = [NSString stringWithFormat:@"Cutting the holes…  %.0f%%", f * 100];
+			me.canvas.progress = f;
+		});
+	};
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+		NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://%@:8092/generate", host]]
+			cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:260];
+		req.HTTPMethod = @"POST";
+		[req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+		req.HTTPBody = [NSJSONSerialization dataWithJSONObject:[NSDictionary dictionaryWithObject:prompt forKey:@"prompt"] options:0 error:NULL];
+		NSHTTPURLResponse *resp = nil;
+		NSError *err = nil;
+		NSData *data = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&err];
+		NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+		if (![json isKindOfClass:[NSDictionary class]]) json = nil;
+		NSString *problem = [json objectForKey:@"error"];
+		if (!json && !problem) problem = resp ? @"PrintDeck AI sent back something unexpected." : [NSString stringWithFormat:@"PrintDeck AI didn't answer (%@). Is it installed on the printer? See tools/ai-relay in the README.", [err localizedDescription] ?: @"no reply"];
+		NSArray *shapes = nil;
+		if (!problem) {
+			dispatch_async(dispatch_get_main_queue(), ^{ weakSelf.canvas.message = @"Building the model…"; });
+			shapes = [PDDesignPage shapesFromAI:[json objectForKey:@"shapes"] progress:progress];
+			if (![shapes count]) problem = @"Claude's model came out empty. Try describing it differently.";
+		}
+		dispatch_async(dispatch_get_main_queue(), ^{
+			PDDesignPage *me = weakSelf;
+			if (!me) return;
+			[me setBusy:NO message:nil];
+			if (problem) {
+				[[[UIAlertView alloc] initWithTitle:@"No model" message:problem delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+				return;
+			}
+			NSString *name = [json objectForKey:@"name"];
+			PDDesign *d = [[PDDesign alloc] init];
+			d.name = [PDDesign unusedName:[NSString stringWithFormat:@"AI - %@", [name length] ? name : @"model"]];
+			d.shapes = shapes;
+			[me showDesign:d];
+			[d save];
+		});
+	});
 }
 
 #pragma mark Send to slicer
