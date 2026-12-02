@@ -355,19 +355,17 @@ extension DesignShape {
         return (tris, solids.isEmpty)
     }
 
-    /// Gives C a PDCSGMesh array pointing into Swift arrays for the duration of `body`.
+    /// Gives C a PDCSGMesh array pointing at copies of the meshes for the duration of `body`. (Plain allocations: nested
+    /// withUnsafeMutableBufferPointer calls on one array's elements overlap and trip Swift's exclusivity check.)
     private static func withMeshes<R>(_ meshes: [[Float]], _ body: (UnsafePointer<PDCSGMesh>?, Int32) -> R) -> R {
-        var copies = meshes
-        let n = copies.count
-        var structs = [PDCSGMesh](repeating: PDCSGMesh(), count: max(1, n))
-        func go(_ i: Int) -> R {
-            if i == n { return structs.withUnsafeBufferPointer { body(n > 0 ? $0.baseAddress : nil, Int32(n)) } }
-            return copies[i].withUnsafeMutableBufferPointer { buf in
-                structs[i] = PDCSGMesh(tris: buf.baseAddress, count: Int32(buf.count / 9))
-                return go(i + 1)
-            }
+        let bufs = meshes.map { m -> UnsafeMutableBufferPointer<Float> in
+            let b = UnsafeMutableBufferPointer<Float>.allocate(capacity: max(1, m.count))
+            _ = b.initialize(from: m)
+            return b
         }
-        return go(0)
+        defer { for b in bufs { b.deallocate() } }
+        let structs = bufs.enumerated().map { PDCSGMesh(tris: $0.element.baseAddress, count: Int32(meshes[$0.offset].count / 9)) }
+        return structs.withUnsafeBufferPointer { body(structs.isEmpty ? nil : $0.baseAddress, Int32(structs.count)) }
     }
 
     /// A group of the shapes (slow for big meshes: call it off the main thread). Nil when holes cut everything away.
