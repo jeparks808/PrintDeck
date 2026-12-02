@@ -1,0 +1,38 @@
+# Builds the modern app's Swift package on Linux and runs PrintDeckCore's tests, for every pull request and every
+# push to main. The iOS app's own files compile to nothing on Linux, so this checks the printer code, the G-code
+# reader, the slicer (CuraEngine) and the failure-detection maths; the app itself is still tried on a phone.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    name: Swift package (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: modern
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: swift build --build-tests
+      - name: Test
+        run: swift test --skip-build
+
+  simulator:
+    name: Printer simulator (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile
+        run: python3 -m py_compile sim/printdeck_sim.py
