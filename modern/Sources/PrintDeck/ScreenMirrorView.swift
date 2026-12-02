@@ -97,7 +97,7 @@ final class ScreenMirror {
 
 /// How the Printer screen page shows the printer's touchscreen and the camera.
 enum ScreenLayout: String, CaseIterable, Identifiable {
-    case screenWithCamera, cameraWithScreen, sideBySide, screenOnly
+    case screenWithCamera, cameraWithScreen, sideBySide, screenOnly, cameraOnly
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -105,6 +105,7 @@ enum ScreenLayout: String, CaseIterable, Identifiable {
         case .cameraWithScreen: "Camera large, screen small"
         case .sideBySide: "Side by side"
         case .screenOnly: "Screen only"
+        case .cameraOnly: "Camera only"
         }
     }
     var icon: String {
@@ -113,17 +114,27 @@ enum ScreenLayout: String, CaseIterable, Identifiable {
         case .cameraWithScreen: "pip.fill"
         case .sideBySide: "rectangle.split.2x1"
         case .screenOnly: "rectangle"
+        case .cameraOnly: "camera"
         }
     }
 }
 
 /// The printer's touchscreen, live and pressable, with the camera beside it or as picture in picture (either way
 /// round, like FaceTime). Tap the small window to swap; drag it to another corner. Both are remembered.
+/// The Camera page is the same view, opening camera-large with the screen small, and remembering its own layout.
 struct ScreenMirrorView: View {
     @Environment(PrinterStore.self) private var store
     @State private var mirror = ScreenMirror()
-    @AppStorage("PDScreenLayout") private var layout: ScreenLayout = .screenWithCamera
+    @AppStorage private var layout: ScreenLayout
     @AppStorage("PDScreenPipCorner") private var corner = 3   // 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    private let title: String
+
+    init(title: String = "Printer screen", layoutKey: String = "PDScreenLayout", defaultLayout: ScreenLayout = .screenWithCamera) {
+        self.title = title
+        _layout = AppStorage(wrappedValue: defaultLayout, layoutKey)
+    }
+
+    private var needsScreen: Bool { layout != .cameraOnly }
 
     var body: some View {
         GeometryReader { geo in
@@ -133,6 +144,8 @@ struct ScreenMirrorView: View {
                 switch layout {
                 case .screenOnly:
                     ScreenSurface(mirror: mirror, interactive: true)
+                case .cameraOnly:
+                    ZoomableCamera()
                 case .sideBySide:
                     let stack = wide ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                     stack {
@@ -148,23 +161,27 @@ struct ScreenMirrorView: View {
                     }
                 case .cameraWithScreen:
                     PictureInPicture(corner: $corner, size: geo.size, swap: { withAnimation(.snappy) { layout = .screenWithCamera } }) {
-                        CameraView(url: store.cameraStream)
+                        ZoomableCamera()
                     } small: {
                         ScreenSurface(mirror: mirror, interactive: false)
                     }
                 }
             }
         }
-        .navigationTitle("Printer screen")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let on = store.snapshot?.lightOn {
+                Button(on ? "Light off" : "Light on", systemImage: on ? "lightbulb.fill" : "lightbulb") { store.setLight(!on) }
+            }
             Menu {
                 Picker("Layout", selection: $layout) {
                     ForEach(ScreenLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
                 }
             } label: { Label("Layout", systemImage: layout.icon) }
         }
-        .onAppear { mirror.start(host: store.client?.host) }
+        .onAppear { if needsScreen { mirror.start(host: store.client?.host) } }
+        .onChange(of: needsScreen) { _, on in if on { mirror.start(host: store.client?.host) } else { mirror.stop() } }
         .onDisappear { mirror.stop() }
     }
 }

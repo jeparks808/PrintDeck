@@ -183,9 +183,17 @@ struct JobEventBanner: View {
     }
 }
 
-/// The camera on its own, as big as the screen allows (turn the phone for landscape).
-/// Pinch to zoom, drag to look around while zoomed, double-tap to go back to the whole picture.
+/// The Camera page: the camera large with the printer's touchscreen as picture in picture (tap it to swap, drag it
+/// to a corner; the ••• layout menu also has side by side and camera only).
 struct FullCameraView: View {
+    var body: some View {
+        ScreenMirrorView(title: "Camera", layoutKey: "PDCameraLayout", defaultLayout: .cameraWithScreen)
+    }
+}
+
+/// The camera as big as its space allows. Pinch to zoom, drag to look around while zoomed, double-tap to go back to
+/// the whole picture, tap to pause.
+struct ZoomableCamera: View {
     @Environment(PrinterStore.self) private var store
     @State private var zoom: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
@@ -216,13 +224,6 @@ struct FullCameraView: View {
                 }
         }
         .clipped()
-        .navigationTitle("Camera")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let on = store.snapshot?.lightOn {
-                Button(on ? "Light off" : "Light on", systemImage: on ? "lightbulb.fill" : "lightbulb") { store.setLight(!on) }
-            }
-        }
     }
 }
 
