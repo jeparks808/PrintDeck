@@ -53,7 +53,16 @@ so far, not yet on the real printer.
 - **AI (Claude):** on the Design page, *Describe it* turns a sentence into an editable model made of the page's own
   shapes (and *Change it* revises it). On the Slice page, the Check tab gives advice from rules and from Claude, applied
   with one tap. Claude is asked from the phone with your own API key (typed in AI settings and kept in the Keychain),
-  or through the printer's AI relay (`tools/ai-relay`). No model runs on the phone or on your computer.
+  or through the printer's AI relay (`tools/ai-relay`). No language model runs on the phone or on your computer.
+- **Failure detection:** failure detection by [Obico](https://github.com/TheSpaghettiDetective/obico-server/tree/release/ml_api).
+  Turn it on in ••• → Failure detection and download the model once (202 MB, from Obico's GitHub release, checked
+  against its published SHA-256). While a print runs and PrintDeck is open, it looks at a camera picture every 10 s
+  with Obico's model, run on the phone's GPU (Metal Performance Shaders Graph; well under a second a picture), and scores the
+  print by Obico's rules: the first 30 pictures are never judged, scores are smoothed, and the camera's normal level is
+  subtracted. You get a banner with the picture and the boxes, a sound and a notification; it can also pause the print
+  when it's sure (off by default). *Looks fine* teaches it that camera's normal level. Nothing leaves the phone.
+  `printdeck://failurewatch?image=<url>` runs the model on any picture as a test. The simulator's `--camera-image`
+  shows a picture of your choice as the camera (copy another over it mid-print to stage a failure).
 - **Your slicer presets:** the user presets saved in ElegooSlicer and OrcaSlicer on the build computer join the app's
   own presets once (marked "From ElegooSlicer"). Make them with
   `python3 legacy/tools/import-user-presets.py --out modern/Sources/PrintDeck/Imported/ImportedPresets.plist` before

@@ -74,6 +74,8 @@ final class PrinterStore {
         sliceStore = s
         return s
     }
+    /// Watches the camera for failed prints (Obico's model, on this device).
+    let failureWatch = FailureWatch()
     /// A model for the Slice page to load (Design's Send to slicer).
     var pendingSlice: URL?
     /// A model file opened in PrintDeck from another app, for the Design page to bring in.
@@ -82,7 +84,7 @@ final class PrinterStore {
     var pendingDesign: String?
 
     /// Opens a `printdeck://` link: connect?host=IP[&port=N], search, camera?on=0|1, page?name=camera|screen|move|files|history|mesh|temperatures|canvas|design|slice, slice,
-    /// design[?name=<design>], file?path=<file>, toolpath?path=<file>[&live=1]; or an STL / OBJ file (to Design).
+    /// design[?name=<design>], failurewatch[?…], file?path=<file>, toolpath?path=<file>[&live=1]; or an STL / OBJ file (to Design).
     func open(_ url: URL) {
         if url.isFileURL {   // an STL or OBJ shared to PrintDeck ("Open in", the share sheet, Files)
             guard ["stl", "obj"].contains(url.pathExtension.lowercased()) else { return }
@@ -152,6 +154,21 @@ final class PrinterStore {
             if arg("go") == "1" {
                 Task { try? await Task.sleep(nanoseconds: 1_000_000_000); sl.slice(printer: slicePrinter) }
             }
+        case "failurewatch":
+            // printdeck://failurewatch[?on=0|1][&download=1][&fine=1][&sensitivity=0.8|1|1.2][&pause=0|1][&check=1][&image=<url>]
+            // (image: run the model on any picture, a test that doesn't count toward a print).
+            let w = failureWatch
+            if let on = arg("on") { w.enabled = on != "0" }
+            if let v = arg("sensitivity").flatMap(Double.init) { w.sensitivity = v }
+            if let v = arg("pause") { w.autoPause = v != "0" }
+            if arg("download") == "1" { w.model.download() }
+            if arg("fine") == "1" { w.looksFine() }
+            if let i = arg("image").flatMap(URL.init(string:)) {
+                Task { await w.test(imageURL: i, stream: cameraStream, snapshot: cameraSnapshot) }
+            } else if arg("check") == "1" {
+                Task { await w.test(stream: cameraStream, snapshot: cameraSnapshot) }
+            }
+            route = .failureWatch
         case "design":
             pendingDesign = arg("name")
             route = .design
@@ -295,6 +312,7 @@ final class PrinterStore {
                 objects = o
                 cameraStream = cam?.stream
                 cameraSnapshot = cam?.snapshot
+                failureWatch.use(printer: address)
                 Task { await self.refreshFiles() }
             }
             guard let client else { return }
@@ -305,6 +323,7 @@ final class PrinterStore {
             lastUpdate = Date()
             record(s)
             noticeJobChange(s)
+            failureWatch.update(s, stream: cameraStream, snapshot: cameraSnapshot) { [weak self] in self?.pause() }
             // Elegoo firmware: a bed levelling just finished, so the printer may have saved a new mesh.
             if kind == .sdcp {
                 let leveling = s.message.contains("Levelling")
@@ -351,12 +370,17 @@ final class PrinterStore {
         case .complete: JobEvent(title: "Print finished", detail: name, state: s.state)
         case .error: JobEvent(title: "Print failed", detail: s.message.isEmpty ? name : "\(name): \(s.message)", state: s.state)
         case .cancelled: JobEvent(title: "Print cancelled", detail: name, state: s.state)
+        case .paused where failureWatch.alert?.paused == true:
+            JobEvent(title: "Paused by failure detection", detail: "\(name): it looks like the print failed. Check the camera.", state: s.state)
         case .paused: JobEvent(title: "Print paused", detail: s.message.isEmpty ? name : "\(name): \(s.message)", state: s.state)
         default: nil
         }
         guard let event else { return }
-        jobEvent = event
+        // Failure detection's own banner (with the picture) and notification already say why it paused.
+        let byWatch = s.state == .paused && failureWatch.alert?.paused == true
+        if !byWatch { jobEvent = event }
         jobAlert = event
+        if byWatch { return }   // it has sounded the alarm already
         // A chime when it finished, the alarm when it failed or stopped (system sounds; they follow the ring switch).
         AudioServicesPlaySystemSound(event.state == .complete ? 1025 : 1005)
         if event.state != .paused { Task { await loadHistory() } }

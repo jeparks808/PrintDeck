@@ -24,7 +24,10 @@ final class MJPEGPlayer {
         let r = Receiver()
         r.onFrame = { [weak self] data in
             guard let img = UIImage(data: data) else { return }
-            Task { @MainActor in self?.show(img) }
+            Task { @MainActor in
+                CameraFrames.record(data, from: url)   // for failure detection
+                self?.show(img)
+            }
         }
         r.onEnd = { [weak self] in Task { @MainActor in self?.ended() } }
         let config = URLSessionConfiguration.default

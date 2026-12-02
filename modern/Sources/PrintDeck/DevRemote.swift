@@ -173,7 +173,8 @@ final class DevRemote {
             func dump(_ v: UIView, _ depth: Int) {
                 let f = v.convert(v.bounds, to: window)
                 var s = String(repeating: "  ", count: depth) + String(describing: type(of: v))
-                s += " @\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))"
+                let n = [f.minX, f.minY, f.width, f.height].map { $0.isFinite ? Int($0) : -1 }
+                s += " @\(n[0]),\(n[1]) \(n[2])x\(n[3])"
                 if v.isHidden || v.alpha < 0.01 { s += " hidden" }
                 if v.isAccessibilityElement { s += " AX" }
                 if let l = v.accessibilityLabel, !l.isEmpty { s += " \"\(l)\"" }
@@ -271,7 +272,8 @@ final class DevRemote {
         var d: [String: Any] = [
             "i": index,
             "label": DevRemote.label(of: e),
-            "frame": [Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)],
+            // A view with no place on screen has an infinite or NaN frame (Int() of that would crash).
+            "frame": [f.minX, f.minY, f.width, f.height].map { $0.isFinite ? Int($0) : -1 },
         ]
         if let v = e.accessibilityValue, !v.isEmpty { d["value"] = v }
         if let st = e as? UIStepper { d["value"] = "\(st.value)" }
