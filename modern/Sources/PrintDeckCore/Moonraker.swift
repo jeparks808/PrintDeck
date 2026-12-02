@@ -164,6 +164,7 @@ public struct MoonrakerClient: Sendable {
         // Slicer-reported progress (M73) when there is one, else how far through the file the printer has read.
         let display = J.double(J.dict(s, "display_status"), "progress") ?? 0
         let file = J.double(J.dict(s, "virtual_sdcard"), "progress") ?? 0
+        p.filePosition = J.int(J.dict(s, "virtual_sdcard"), "file_position") ?? 0
         p.progress = p.state == .complete ? 1 : min(1, max(0, display > 0 ? display : file))
 
         func heater(_ name: String) -> Heater? {
