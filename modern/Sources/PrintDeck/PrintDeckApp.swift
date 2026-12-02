@@ -24,6 +24,9 @@ struct PrintDeckApp: App {
             .preferredColorScheme(.dark)
             .tint(.orange)
             .task {
+                #if DEBUG
+                DevRemote.shared.start(store: store)   // debug builds: let tools/phone/phone.sh drive the app
+                #endif
                 UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             }
