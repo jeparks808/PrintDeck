@@ -264,6 +264,13 @@ func fixture(_ name: String) throws -> Any {
     let back = g.ungrouped()
     #expect(abs(back[0].worldMax.x - 10) < 0.01 && back[1].hole)
 
+    // Two solids (and two holes) with progress, as the Group button does: this crashed on the phone.
+    let side = try #require(DesignShape.make(kind: "cylinder", size: Vec3(10, 10, 10), x: 12, y: 0))
+    var hole2 = try #require(DesignShape.make(kind: "box", size: Vec3(4, 4, 30), x: 12, y: 0))
+    hole2.hole = true
+    let two = try #require(DesignShape.group([box, side, hole, hole2]) { _, _, _ in })
+    #expect(two.children?.count == 4 && abs(two.worldMax.x - 17) < 0.01)
+
     let bolt = try #require(DesignParts.part("bolt", DesignParts.stock("bolt"), x: 0, y: 0))
     #expect(bolt.title == "M3 bolt" && bolt.mesh.count > 100)
     let rounded = try #require(box.withOptions(["edge": 1, "radius": 2, "which": 0]))
