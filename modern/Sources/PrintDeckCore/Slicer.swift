@@ -22,6 +22,12 @@ public struct SliceModel: Sendable {
     public var quarterY = 0 { didSet { quarterY = ((quarterY % 4) + 4) % 4 } }
     public var rotZ: Float = 0 { didSet { rotZ = fmodf(fmodf(rotZ, 360) + 360, 360) } }
     public var scale: Float = 1 { didSet { scale = max(0.01, min(100, scale)) } }
+    /// Free orientation (3 × 3, row-major) applied before the turn about Z: lay on face, auto-orient, tips.
+    public var orient: [Float] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+    /// Extra scale along the plate's X, Y, Z (non-uniform sizing), on top of `scale`.
+    public var stretch = SIMD3<Float>(1, 1, 1)
+    /// Where the footprint's centre sits on the plate (mm; the plate runs 0…256).
+    public var x: Float = bedSize / 2, y: Float = bedSize / 2
     public var triangleCount: Int { tris.count / 9 }
 
     public init(name: String, source: String, tris: [Float]) { self.name = name; self.source = source; self.tris = tris }
@@ -79,16 +85,108 @@ public struct SliceModel: Sendable {
         return SliceModel(name: name, source: "builtin:" + name, tris: t)
     }
 
-    /// scale · Rz(rotZ) · Ry(90°·quarterY) · Rx(90°·quarterX), as a 3 × 3 row-major matrix.
+    static func mul(_ a: [Float], _ b: [Float]) -> [Float] {
+        (0..<9).map { k in let r = k / 3, c = k % 3; return (0..<3).reduce(0) { $0 + a[r * 3 + $1] * b[$1 * 3 + c] } }
+    }
+    static func rz(_ deg: Float) -> [Float] { let a = deg * .pi / 180; return [cos(a), -sin(a), 0, sin(a), cos(a), 0, 0, 0, 1] }
+    static func rx(_ deg: Float) -> [Float] { let a = deg * .pi / 180; return [1, 0, 0, 0, cos(a), -sin(a), 0, sin(a), cos(a)] }
+    static func ry(_ deg: Float) -> [Float] { let a = deg * .pi / 180; return [cos(a), 0, sin(a), 0, 1, 0, -sin(a), 0, cos(a)] }
+    static func transpose(_ m: [Float]) -> [Float] { [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]] }
+
+    /// The rotation only: Rz(rotZ) · orient · Ry(90°·quarterY) · Rx(90°·quarterX).
+    public var rotation: [Float] {
+        Self.mul(Self.rz(rotZ), Self.mul(orient, Self.mul(Self.ry(90 * Float(quarterY)), Self.rx(90 * Float(quarterX)))))
+    }
+
+    /// diag(scale · stretch) · rotation, as a 3 × 3 row-major matrix.
     public var matrix: [Float] {
-        func mul(_ a: [Float], _ b: [Float]) -> [Float] {
-            (0..<9).map { k in let r = k / 3, c = k % 3; return (0..<3).reduce(0) { $0 + a[r * 3 + $1] * b[$1 * 3 + c] } }
+        let r = rotation, k = stretch * scale
+        return (0..<9).map { r[$0] * k[$0 / 3] }
+    }
+
+    /// Turns the model about the plate's X or Y axis (Z turns use rotZ), keeping it on the plate.
+    public mutating func rotate(axis: Int, degrees d: Float) {
+        if axis == 2 { rotZ += d; return }
+        let w = axis == 0 ? Self.rx(d) : Self.ry(d)
+        orient = Self.mul(Self.transpose(Self.rz(rotZ)), Self.mul(w, Self.mul(Self.rz(rotZ), orient)))
+    }
+
+    /// Puts the face with this normal (in the file's own frame) down on the plate.
+    public mutating func layFlat(localNormal n: SIMD3<Float>) {
+        let q = Self.mul(Self.ry(90 * Float(quarterY)), Self.rx(90 * Float(quarterX)))
+        let m = Self.mul(Self.rz(rotZ), Self.mul(orient, q))
+        var v = SIMD3(m[0] * n.x + m[1] * n.y + m[2] * n.z, m[3] * n.x + m[4] * n.y + m[5] * n.z, m[6] * n.x + m[7] * n.y + m[8] * n.z)
+        let l = (v * v).sum().squareRoot()
+        guard l > 1e-6 else { return }
+        v /= l
+        let r = Self.rotationTaking(v, to: SIMD3(0, 0, -1))
+        orient = Self.mul(Self.transpose(Self.rz(rotZ)), Self.mul(r, Self.mul(Self.rz(rotZ), orient)))
+    }
+
+    /// The smallest rotation taking unit vector a onto unit vector b (row-major 3 × 3).
+    static func rotationTaking(_ a: SIMD3<Float>, to b: SIMD3<Float>) -> [Float] {
+        let c = (a * b).sum()
+        if c > 0.99999 { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }
+        if c < -0.99999 {   // opposite: half a turn about any axis across a
+            let ax: SIMD3<Float> = abs(a.x) < 0.9 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
+            var k = SliceCheck.cross(a, ax); k /= (k * k).sum().squareRoot()
+            return [2 * k.x * k.x - 1, 2 * k.x * k.y, 2 * k.x * k.z, 2 * k.y * k.x, 2 * k.y * k.y - 1, 2 * k.y * k.z, 2 * k.z * k.x, 2 * k.z * k.y, 2 * k.z * k.z - 1]
         }
-        let ax = Float.pi / 2 * Float(quarterX), ay = Float.pi / 2 * Float(quarterY), az = rotZ * .pi / 180
-        let rx: [Float] = [1, 0, 0, 0, cos(ax), -sin(ax), 0, sin(ax), cos(ax)]
-        let ry: [Float] = [cos(ay), 0, sin(ay), 0, 1, 0, -sin(ay), 0, cos(ay)]
-        let rz: [Float] = [cos(az), -sin(az), 0, sin(az), cos(az), 0, 0, 0, 1]
-        return mul(rz, mul(ry, rx)).map { $0 * scale }
+        let v = SliceCheck.cross(a, b), f = 1 / (1 + c)
+        // Rodrigues: I + [v]× + [v]×² / (1 + c)
+        return [1 - f * (v.y * v.y + v.z * v.z), -v.z + f * v.x * v.y, v.y + f * v.x * v.z,
+                v.z + f * v.x * v.y, 1 - f * (v.x * v.x + v.z * v.z), -v.x + f * v.y * v.z,
+                -v.y + f * v.x * v.z, v.x + f * v.y * v.z, 1 - f * (v.x * v.x + v.y * v.y)]
+    }
+
+    /// Back to as loaded: upright as in the file, unscaled, in the middle of the plate.
+    public mutating func resetPlacement() {
+        quarterX = 0; quarterY = 0; rotZ = 0; scale = 1
+        orient = [1, 0, 0, 0, 1, 0, 0, 0, 1]; stretch = SIMD3(1, 1, 1); x = bedSize / 2; y = bedSize / 2
+    }
+
+    public var isAsLoaded: Bool {
+        quarterX == 0 && quarterY == 0 && rotZ == 0 && scale == 1 && orient == [1, 0, 0, 0, 1, 0, 0, 0, 1]
+            && stretch == SIMD3(1, 1, 1) && x == bedSize / 2 && y == bedSize / 2
+    }
+
+    /// Turns it to the side down that needs the least support and sits best on the plate (any thread).
+    /// Tries each axis and the normals of its biggest flat faces; keeps the turn about Z.
+    public func autoOriented(supportAngle: Float = 50) -> SliceModel {
+        // Candidate "down" directions in the file's frame.
+        var areas: [SIMD3<Float>: Float] = [:]
+        var i = 0
+        while i + 8 < tris.count {
+            let a = SIMD3(tris[i], tris[i + 1], tris[i + 2]), b = SIMD3(tris[i + 3], tris[i + 4], tris[i + 5]), c = SIMD3(tris[i + 6], tris[i + 7], tris[i + 8])
+            let n = SliceCheck.cross(b - a, c - a), l = (n * n).sum().squareRoot()
+            if l > 0 { areas[((n / l) * 20).rounded(.toNearestOrEven) / 20, default: 0] += l / 2 }
+            i += 9
+        }
+        var cands: [SIMD3<Float>] = [SIMD3(0, 0, -1), SIMD3(0, 0, 1), SIMD3(1, 0, 0), SIMD3(-1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, -1, 0)]
+        for (n, _) in areas.sorted(by: { $0.value > $1.value }).prefix(14) {
+            let l = (n * n).sum().squareRoot()
+            if l > 0.5 { cands.append(n / l) }
+        }
+        var best = self, bestScore = Float.infinity
+        let base = SliceModel(name: name, source: source, tris: tris)
+        for n in cands {
+            var m = base
+            m.layFlat(localNormal: n)
+            m.scale = scale; m.stretch = stretch
+            let r = SliceCheck.report(m.placedTriangles(), supportAngle: supportAngle)
+            // Support needed counts most; then contact with the plate; then height (time, wobble).
+            let score = r.overhangArea - 0.6 * min(r.baseArea, 2000) + 0.5 * r.size.z * min(r.size.x, r.size.y) / max(1, max(r.size.x, r.size.y))
+            if score < bestScore - 1e-3 { bestScore = score; best = m }
+        }
+        var out = self
+        out.orient = best.orient; out.quarterX = 0; out.quarterY = 0
+        return out
+    }
+
+    /// The footprint on the plate (min and max x, y in plate coordinates).
+    public var footprint: (lo: SIMD2<Float>, hi: SIMD2<Float>) {
+        let s = size
+        return (SIMD2(x - s.x / 2, y - s.y / 2), SIMD2(x + s.x / 2, y + s.y / 2))
     }
 
     /// The placed triangles: transformed, centred on (0, 0) and standing on z = 0.
@@ -124,9 +222,41 @@ public struct SliceModel: Sendable {
         return tris.isEmpty ? .zero : hi - lo
     }
 
-    public var fits: Bool { let s = size; return s.x <= bedSize && s.y <= bedSize && s.z <= bedSize }
+    /// On the plate (with a little tolerance) and not too tall.
+    public var fits: Bool {
+        let f = footprint, s = size
+        return f.lo.x >= -0.01 && f.lo.y >= -0.01 && f.hi.x <= bedSize + 0.01 && f.hi.y <= bedSize + 0.01 && s.z <= bedSize
+    }
 
-    public var signature: String { "\(source)|\(triangleCount)|\(quarterX)|\(quarterY)|\(String(format: "%.2f", rotZ))|\(String(format: "%.4f", scale))" }
+    /// Moves it back onto the plate if it hangs off an edge (when it's small enough to fit).
+    public mutating func keepOnPlate() {
+        let s = size
+        x = s.x >= bedSize ? bedSize / 2 : min(bedSize - s.x / 2, max(s.x / 2, x))
+        y = s.y >= bedSize ? bedSize / 2 : min(bedSize - s.y / 2, max(s.y / 2, y))
+    }
+
+    public var signature: String {
+        "\(source)|\(triangleCount)|\(quarterX)|\(quarterY)|\(String(format: "%.2f", rotZ))|\(String(format: "%.4f", scale))|"
+            + orient.map { String(format: "%.4f", $0) }.joined(separator: ",") + "|\(stretch.x),\(stretch.y),\(stretch.z)|\(String(format: "%.2f,%.2f", x, y))"
+    }
+
+    /// The placement as a plist dictionary (to remember it), and back.
+    public var placement: [String: Any] {
+        ["qx": quarterX, "qy": quarterY, "rz": Double(rotZ), "scale": Double(scale), "orient": orient.map(Double.init),
+         "stretch": [Double(stretch.x), Double(stretch.y), Double(stretch.z)], "x": Double(x), "y": Double(y)]
+    }
+
+    public mutating func restore(_ d: [String: Any]) {
+        func f(_ v: Any?) -> Float? { (v as? NSNumber)?.floatValue ?? (v as? Double).map(Float.init) }
+        quarterX = (d["qx"] as? NSNumber)?.intValue ?? (d["qx"] as? Int) ?? 0
+        quarterY = (d["qy"] as? NSNumber)?.intValue ?? (d["qy"] as? Int) ?? 0
+        rotZ = f(d["rz"]) ?? 0
+        scale = f(d["scale"]) ?? 1
+        if let o = d["orient"] as? [Any], o.count == 9 { orient = o.map { f($0) ?? 0 } }
+        if let st = d["stretch"] as? [Any], st.count == 3 { stretch = SIMD3(f(st[0]) ?? 1, f(st[1]) ?? 1, f(st[2]) ?? 1) }
+        x = f(d["x"]) ?? bedSize / 2
+        y = f(d["y"]) ?? bedSize / 2
+    }
 }
 
 // MARK: - Results
@@ -272,8 +402,8 @@ public enum Slicer {
         set("enableCombing", r(V("combing")))
         // Overlapping solids (Design exports, smart supports) need their outlines joined.
         set("fixHorrible", r(V("repair")) | (model.source.hasSuffix(" (design).stl") || smart ? 1 : 0))
-        set("posx", 128000)
-        set("posy", 128000)
+        set("posx", um(Double(model.x)))   // CuraEngine centres the model's footprint here
+        set("posy", um(Double(model.y)))
         set("autoCenter", 1)
         set("objectSink", um(V("sink")))
         set("acceleration", r(V("acceleration") * 1000))   // time estimate only; the start G-code sends M204
@@ -398,7 +528,7 @@ public enum Slicer {
         let grams = box.filament * .pi * rad * rad / 1000 * density
         let name = "ECC_\(fmt(s["nozzle"]?.double ?? 0.6))_\(safeName(model.name))_\(material)_\(String(format: "%.2f", s["layerHeight"]?.double ?? 0))_\(timeTag(box.printSecs)).gcode"
         let final = dir.appendingPathComponent(name)
-        for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.pathExtension == "gcode" && old != raw {
+        for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where old.pathExtension == "gcode" && old.lastPathComponent != raw.lastPathComponent {   // by name: iOS lists /private/var for /var
             try? FileManager.default.removeItem(at: old)
         }
         let layers = try wrap(raw, into: final, model: model, settings: s, seconds: box.printSecs, filament: box.filament, grams: grams)

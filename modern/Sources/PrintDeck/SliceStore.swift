@@ -35,6 +35,7 @@ final class SliceStore {
         Self.setUp()
         if let name = UserDefaults.standard.string(forKey: "PDSliceModel") { restore(name) }
         if model == nil { model = SliceModel.builtin("Calibration cube") }
+        if let p = UserDefaults.standard.dictionary(forKey: "PDSlicePlacement") { model?.restore(p); model?.keepOnPlate() }
         renderPreview()
     }
 
@@ -112,22 +113,40 @@ final class SliceStore {
 
     private func set(_ m: SliceModel, remember: String) {
         model = m
+        model?.keepOnPlate()
         UserDefaults.standard.set(remember, forKey: "PDSliceModel")
         placementChanged()
     }
 
     // MARK: Placement
 
-    func place(_ f: (inout SliceModel) -> Void) {
+    /// Changes the placement. While a finger is still dragging (`live`), only the plate redraws; the rest
+    /// (thumbnail, stale slice, check) catches up when it lets go.
+    func place(live: Bool = false, _ f: (inout SliceModel) -> Void) {
         guard var m = model else { return }
         f(&m)
         model = m
-        placementChanged()
+        if !live { placementChanged() }
     }
 
-    func resetPlacement() { place { $0.quarterX = 0; $0.quarterY = 0; $0.rotZ = 0; $0.scale = 1 } }
+    func resetPlacement() { place { $0.resetPlacement() } }
+
+    /// Turns the model to the side that needs the least support (in the background).
+    private(set) var orienting = false
+    func autoOrient() {
+        guard let m = model, !orienting else { return }
+        orienting = true
+        let angle = Float(SliceSettings.number("supportAngle"))
+        Task {
+            let o = await Task.detached { m.autoOriented(supportAngle: angle) }.value
+            orienting = false
+            guard model?.source == m.source else { return }
+            place { $0.orient = o.orient; $0.quarterX = 0; $0.quarterY = 0; $0.keepOnPlate() }
+        }
+    }
 
     private func placementChanged() {
+        if let m = model { UserDefaults.standard.set(m.placement, forKey: "PDSlicePlacement") }
         renderPreview()
         changed()
     }

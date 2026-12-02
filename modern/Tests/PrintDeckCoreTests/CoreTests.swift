@@ -407,3 +407,37 @@ private func isClosed(_ t: [Float]) -> Bool {
     #expect(push.safety > 1 && push.layers[push.weakest].z < 5)   // bending is worst at the bottom
     #expect(pull.safety > push.safety && pull.breakingForce > 500)
 }
+
+@Test func placementOnThePlate() throws {
+    // The "T": auto-orient finds a side where nothing overhangs.
+    let t = try #require(SliceModel.builtin("Support test"))
+    #expect(SliceCheck.report(t, supportAngle: 50).overhangArea > 300)
+    let o = t.autoOriented()
+    let r = SliceCheck.report(o, supportAngle: 50)
+    #expect(r.overhangArea < 1 && r.baseArea >= 449 && o.size.z <= 25.01)   // on its side: no overhang, low
+
+    // Lay on face: the cube's +X face (normal in the file's frame) goes down; the turn about Z is kept.
+    var c = try #require(SliceModel.builtin("Cylinder"))
+    c.rotZ = 30
+    c.layFlat(localNormal: SIMD3(1, 0, 0))
+    #expect(abs(c.size.z - 20) < 0.2 && abs(c.rotZ - 30) < 0.001)   // the Ø20 side is now the height
+    c.rotate(axis: 0, degrees: 90)
+    c.rotate(axis: 0, degrees: -90)
+    #expect(abs(c.size.z - 20) < 0.2)
+
+    // Position, per-axis size, the edge of the plate, and what CuraEngine is told.
+    var cube = try #require(SliceModel.builtin("Calibration cube"))
+    cube.stretch = SIMD3(2, 1, 0.5)
+    #expect(abs(cube.size.x - 40) < 0.01 && abs(cube.size.z - 10) < 0.01)
+    cube.x = 10
+    #expect(!cube.fits)
+    cube.keepOnPlate()
+    #expect(cube.fits && abs(cube.x - 20) < 0.01)
+    let cfg = Slicer.configText(SliceSettings.defaults, model: cube, printer: SlicePrinter(cosmos: true), activeSlot: 0)
+    #expect(cfg.contains("posx = 20000") && cfg.contains("posy = 128000"))
+    var back = try #require(SliceModel.builtin("Calibration cube"))
+    back.restore(cube.placement)
+    #expect(back.signature == cube.signature)
+    back.resetPlacement()
+    #expect(back.isAsLoaded)
+}
