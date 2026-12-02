@@ -1,7 +1,8 @@
 import Foundation
 import PrintDeckCore
 
-// pdcli: a command-line check of PrintDeckCore against a real printer, for Linux or macOS. Read-only.
+// pdcli: a command-line check of PrintDeckCore against a printer (COSMOS / Moonraker or Elegoo SDCP), for Linux or macOS.
+// Read-only, except `exercise`, which runs every command and only talks to the simulator on 127.0.0.1.
 //   swift run pdcli 192.168.0.185          status once
 //   swift run pdcli 192.168.0.185 watch    status every 2 s
 //   swift run pdcli 192.168.0.185 files    newest files
@@ -46,7 +47,7 @@ if args.first == "library", let dir = args.dropFirst().first {
     exit(0)
 }
 guard let address = args.first else {
-    print("usage: pdcli <printer-address> [status|watch|files|camera]")
+    print("usage: pdcli <printer-address> [status|watch|files|meta|history|camera|exercise]")
     exit(2)
 }
 let mode = args.dropFirst().first ?? "status"
@@ -72,9 +73,8 @@ func describe(_ s: PrinterSnapshot) -> String {
 }
 
 do {
-    let client = try MoonrakerClient(address: address)
-    let info = try await client.serverInfo()
-    print("Moonraker \(info.version) at \(client.baseURL), Klippy \(info.klippyState)")
+    let client = try await PrinterConnector.connect(address)
+    print("\(client.kind.label) at \(client.host)")
     let objects = try await client.objects()
     print("objects: chamber=\(objects.chamberSensor ?? "-") aux=\(objects.auxFan ?? "-") case=\(objects.caseFan ?? "-") light=\(objects.caseLed ?? "-") mesh=\(objects.hasBedMesh)")
     switch mode {
@@ -82,9 +82,43 @@ do {
         for f in try await client.files().prefix(10) {
             print(String(format: "%@  %7.1f KB  %@", f.modified.description, Double(f.size) / 1024, f.displayName))
         }
+    case "meta":
+        for f in try await client.files().prefix(3) {
+            let m = try await client.metadata(for: f.path)
+            print("\(f.displayName): time \(m.estimatedTime ?? -1) s, \(m.filamentWeight ?? -1) g, \(m.layerCount ?? -1) layers, thumbs \(m.thumbnails), \(m.filaments.count) colours")
+            print("  file URL \(client.fileURL(f.path))")
+        }
+    case "history":
+        for j in try await client.history(limit: 10) {
+            print("\(j.start)  \(j.status)  \(formatDuration(j.printDuration))  \(j.displayName)  exists=\(j.exists) thumb=\(j.thumbnail ?? "-")")
+        }
+        let t = try await client.historyTotals()
+        print("totals: \(t.jobs) jobs, \(formatDuration(t.printTime))")
     case "camera":
         let cam = try await client.webcam()
         print("stream \(cam.stream?.absoluteString ?? "-")  snapshot \(cam.snapshot?.absoluteString ?? "-")")
+    case "exercise":
+        // Every command, against the simulator only (it would move a real printer).
+        guard client.host == "127.0.0.1" || client.host == "localhost" else { print("exercise is for the simulator only"); exit(2) }
+        try await client.setNozzleTarget(200); try await client.setBedTarget(60)
+        try await client.setPartFan(0.5); try await client.setGenericFan(objects.auxFan ?? "", 0.3)
+        try await client.setLight(objects, on: false); try await client.setSpeedPercent(130)
+        try await client.home(""); try await client.jog("X", 10); try await client.jog("Y", -1)
+        print(describe(try await client.snapshot(objects)))
+        let s1 = try await client.snapshot(objects)
+        print("position \(s1.position)  lanes \(s1.lanes.map { "\($0.number):\($0.material) \($0.color) \($0.minNozzle ?? 0)-\($0.maxNozzle ?? 0)\($0.inToolhead ? " feeding" : "")" })")
+        let gcode = Data(String(repeating: ";PrintDeck upload test\nG1 X10 Y10\n", count: 70000).utf8)
+        try await client.upload(gcode, name: "pdcli-test.gcode", startPrint: false, options: PrintOptions(),
+                                progress: { print(String(format: "upload %.0f%%", $0 * 100)) })
+        let f = try await client.files()
+        print("files now: \(f.map(\.displayName))")
+        try await client.startPrint(f[0].path, options: PrintOptions(plate: 1, timelapse: true, level: true))
+        print(describe(try await client.snapshot(objects)))
+        try await client.pause(); print(describe(try await client.snapshot(objects)))
+        try await client.resume(); print(describe(try await client.snapshot(objects)))
+        try await client.cancel()
+        for _ in 0..<3 { try await Task.sleep(nanoseconds: 2_500_000_000); print(describe(try await client.snapshot(objects))) }
+        do { try await client.motorsOff() } catch { print("motors off: \(error.localizedDescription)") }
     case "watch":
         while true {
             print(describe(try await client.snapshot(objects)))

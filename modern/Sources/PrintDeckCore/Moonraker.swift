@@ -8,9 +8,15 @@ public enum PrinterError: Error, LocalizedError, Equatable {
     case http(Int, String)
     case badReply(String)
     case notMoonraker
+    case unsupported(String)
+    case nothingAnswered(String)
+    case refused(String)
 
     public var errorDescription: String? {
         switch self {
+        case .unsupported(let what): "\(what) isn't available on this printer's firmware."
+        case .nothingAnswered(let h): "No printer answered at \(h). Check the address, and that the printer is on the same Wi-Fi."
+        case .refused(let why): why
         case .badAddress(let a): "“\(a)” isn't a printer address."
         case .http(let code, let msg): msg.isEmpty ? "The printer answered HTTP \(code)." : msg
         case .badReply(let what): "Unexpected reply from the printer (\(what))."
@@ -31,6 +37,9 @@ public struct PrinterObjects: Sendable, Equatable {
     public var hasBedMesh = false
     /// AFC lane names in lane order, e.g. ["CANVAS_1", …]; empty without a CANVAS.
     public var lanes: [String] = []
+    /// Which firmware: Klipper through Moonraker, or Elegoo's own (SDCP). The pages offer only what it can do.
+    public var kind: PrinterKind = .moonraker
+    public var isSDCP: Bool { kind == .sdcp }
 
     public init() {}
 

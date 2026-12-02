@@ -22,6 +22,8 @@ P = argparse.ArgumentParser()
 P.add_argument("--base", type=int, default=13030)
 P.add_argument("--scenario", default="printing", choices=["printing", "finish", "runout", "idle"])
 P.add_argument("--speed", type=float, default=30.0)
+P.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 to reach it from a phone on the Wi-Fi)")
+P.add_argument("--discovery-port", type=int, default=0, help="also answer SDCP discovery (\"M99999\") on this UDP port (the real printer: 3000)")
 P.add_argument("--gcode-dir", help="serve real G-code files with the same base names from here instead of the synthetic ones")
 A = P.parse_args()
 WS_PORT, VIDEO_PORT, THUMB_PORT = A.base, A.base + 1, A.base + 2
@@ -150,6 +152,14 @@ def handle(msg):
     elif cmd == 258:
         out.append(response(258, {"Ack": 0, "FileList": [{"name": f["name"], "type": 1, "CreateTime": int(time.time()) - 3600 * (i + 1) * 7,
                     "FileSize": f["FileSize"], "TotalLayers": f["TotalLayers"]} for i, f in enumerate(FILES)]}))
+    elif cmd == 259:   # delete files
+        gone = set(data.get("FileList") or [])
+        FILES[:] = [f for f in FILES if f["name"] not in gone]
+        out.append(response(259, {"Ack": 0, "ErrData": []}))
+    elif cmd == 260:   # one file's details (the reply doesn't name the file)
+        f = next((x for x in FILES if x["name"] == data.get("Url")), None)
+        out.append(response(260, {"Ack": 0, "FileInfo": {"EstTime": f["secs"], "EstWeight": round(f["FileSize"] / 400000, 2),
+                    "Thumbnail": f"http://127.0.0.1:{THUMB_PORT}/thumb/file.png", "ColorMapping": []}} if f else {"Ack": 1}))
     elif cmd == 320: out.append(response(320, {"Ack": 0, "HistoryData": [h["TaskId"] for h in PR.history]}))
     elif cmd == 321:
         ids = data.get("Id") or []
@@ -188,6 +198,8 @@ def handle(msg):
 async def ws_client(reader, writer):
     try:
         head = await reader.readuntil(b"\r\n\r\n")
+        if head.startswith(b"POST /uploadFile/upload"):
+            await upload(head, reader, writer); return
         key = next(l.split(b":", 1)[1].strip() for l in head.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key"))
         acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
         writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + b"\r\n\r\n")
@@ -215,6 +227,47 @@ async def ws_client(reader, writer):
     finally:
         print("websocket client gone", flush=True)
         writer.close()
+
+UPLOADS = {}
+
+async def upload(head, reader, writer):
+    """The printer's chunked upload: multipart fields Check, S-File-MD5, Uuid, Offset, TotalSize and File."""
+    length = int(next(l.split(b":", 1)[1] for l in head.split(b"\r\n") if l.lower().startswith(b"content-length")))
+    body = await reader.readexactly(length)
+    ctype = next(l.split(b":", 1)[1].strip() for l in head.split(b"\r\n") if l.lower().startswith(b"content-type"))
+    boundary = ctype.split(b"boundary=")[1]
+    fields, fname = {}, ""
+    for part in body.split(b"--" + boundary):
+        if b"\r\n\r\n" not in part: continue
+        hdr, val = part.split(b"\r\n\r\n", 1)
+        if val.endswith(b"\r\n"): val = val[:-2]
+        name = hdr.split(b'name="')[1].split(b'"')[0].decode()
+        if b'filename="' in hdr: fname = hdr.split(b'filename="')[1].split(b'"')[0].decode()
+        fields[name] = val
+    u = UPLOADS.setdefault(fields["Uuid"].decode(), bytearray())
+    ok = int(fields["Offset"]) == len(u)
+    if ok: u += fields["File"]
+    code = "000000" if ok else "000001"
+    if ok and len(u) == int(fields["TotalSize"]):
+        if hashlib.md5(bytes(u)).hexdigest() != fields["S-File-MD5"].decode(): code = "000002"
+        else:
+            name = "/local/" + fname
+            FILES[:] = [f for f in FILES if f["name"] != name]
+            FILES.insert(0, {"name": name, "TotalLayers": max(1, bytes(u).count(b";LAYER_CHANGE")), "FileSize": len(u), "secs": 600, "data": bytes(u)})
+        del UPLOADS[fields["Uuid"].decode()]
+        print("upload", fname, len(u), "bytes", code, flush=True)
+    reply = json.dumps({"code": code, "messages": None, "data": None, "success": code == "000000"}).encode()
+    writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(reply) + reply)
+    await writer.drain(); writer.close()
+
+class Discovery(asyncio.DatagramProtocol):
+    def connection_made(self, t): self.t = t
+    def datagram_received(self, data, addr):
+        if data.strip() != b"M99999": return
+        a = ATTRS["Attributes"]
+        reply = {"Id": str(uuid.uuid4()), "Data": {k: a[k] for k in ("Name", "MachineName", "BrandName", "MainboardID", "ProtocolVersion", "FirmwareVersion")}}
+        reply["Data"]["MainboardIP"] = A.host if A.host != "0.0.0.0" else ""
+        self.t.sendto(json.dumps(reply).encode(), addr)
 
 # --- camera + thumbnails --------------------------------------------------------------------------------------
 def frame():
@@ -255,6 +308,8 @@ def gcode_for(name):
     outer + inner walls and sparse infill, ;LAYER_CHANGE/;Z:/;TYPE: comments, relative E (M83). About 1-2 MB."""
     from urllib.parse import unquote
     name = unquote(name)
+    up = next((f for f in FILES if f["name"] == name and "data" in f), None)
+    if up: return up["data"]
     if A.gcode_dir:
         import os
         real = os.path.join(A.gcode_dir, os.path.basename(name))
@@ -322,9 +377,11 @@ async def http_client(reader, writer):
         writer.close()
 
 async def main():
-    servers = [await asyncio.start_server(ws_client, "127.0.0.1", WS_PORT),
-               await asyncio.start_server(http_client, "127.0.0.1", VIDEO_PORT),
-               await asyncio.start_server(http_client, "127.0.0.1", THUMB_PORT)]
+    servers = [await asyncio.start_server(ws_client, A.host, WS_PORT),
+               await asyncio.start_server(http_client, A.host, VIDEO_PORT),
+               await asyncio.start_server(http_client, A.host, THUMB_PORT)]
+    if A.discovery_port:
+        await asyncio.get_running_loop().create_datagram_endpoint(Discovery, local_addr=(A.host, A.discovery_port))
     print(f"simulated printer ({A.scenario}, x{A.speed:g}): ws {WS_PORT}, video {VIDEO_PORT}, thumbs {THUMB_PORT}", flush=True)
     await asyncio.gather(*(s.serve_forever() for s in servers))
 

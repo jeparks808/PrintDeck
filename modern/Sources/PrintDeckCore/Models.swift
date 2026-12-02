@@ -70,6 +70,8 @@ public struct PrinterSnapshot: Sendable, Equatable {
     /// AFC's own state ("Idle", "Loading", …) and its latest message, if any.
     public var afcState: String?
     public var afcMessage: String = ""
+    /// CANVAS auto-refill (SDCP printers say; `nil` when unknown).
+    public var autoRefill: Bool?
 
     public var homedAxes: String = ""
     public var position: [Double] = []
@@ -173,6 +175,9 @@ public struct Lane: Sendable, Equatable, Identifiable {
     public var inToolhead: Bool
     /// AFC's words for it, e.g. "Ready", "Loaded", "Empty".
     public var status: String
+    /// The spool's nozzle range in °C, when the printer says (SDCP's CANVAS does).
+    public var minNozzle: Int?
+    public var maxNozzle: Int?
 
     public init(name: String, number: Int, tool: String?, material: String, color: String, filamentName: String,
                 vendor: String, hasFilament: Bool, inToolhead: Bool, status: String) {
