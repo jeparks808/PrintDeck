@@ -6,7 +6,8 @@ it on a jailbroken iPad (iOS 5), copy it over, run `dpkg -i` as root, then run `
 Entries before the move to `legacy/` use the old paths from the repository root (for example `tools/make-profiles.py`
 is now `legacy/tools/make-profiles.py`).
 
-## Unreleased
+## 0.3.0 (2 Dec 2026)
+- The app's own version number is now 0.3.0. It had said 0.1.0 since the first release.
 - **Send to slicer and slicing carry on in the background.** Go back to the dashboard while a design is being
   combined or a plate is being sliced or uploaded: the Design card and the Files card show small progress bars,
   and the Slice page opens by itself when the model is ready and again when slicing ends. The Design page shows
