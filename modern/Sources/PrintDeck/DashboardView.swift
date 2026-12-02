@@ -5,6 +5,7 @@ import PrintDeckCore
 struct DashboardView: View {
     @Environment(PrinterStore.self) private var store
     @State private var showConnect = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private let columns = [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)]
 
@@ -49,10 +50,16 @@ struct DashboardView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { StatePill(state: store.state, connected: store.connected) }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    // A portrait iPhone has room for three buttons: Printer screen moves into the menu there.
                     NavigationLink(value: Route.machine) { Label("Move / Home", systemImage: "move.3d") }
-                    NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
+                    if sizeClass == .regular {
+                        NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
+                    }
                     NavigationLink(value: Route.files) { Label("Files", systemImage: "folder") }
                     Menu {
+                        if sizeClass != .regular {
+                            NavigationLink(value: Route.screen) { Label("Printer screen", systemImage: "hand.tap") }
+                        }
                         Button("Change printer…", systemImage: "printer") { showConnect = true }
                     } label: { Label("More", systemImage: "ellipsis.circle") }
                 }
@@ -119,13 +126,38 @@ struct JobEventBanner: View {
 }
 
 /// The camera on its own, as big as the screen allows (turn the phone for landscape).
+/// Pinch to zoom, drag to look around while zoomed, double-tap to go back to the whole picture.
 struct FullCameraView: View {
     @Environment(PrinterStore.self) private var store
+    @State private var zoom: CGFloat = 1
+    @State private var baseZoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraView(url: store.cameraStream)
+                .scaleEffect(zoom)
+                .offset(offset)
+                .gesture(MagnifyGesture()
+                    .onChanged { zoom = min(5, max(1, baseZoom * $0.magnification)) }
+                    .onEnded { _ in
+                        baseZoom = zoom
+                        if zoom == 1 { offset = .zero; baseOffset = .zero }
+                    })
+                .simultaneousGesture(DragGesture()
+                    .onChanged { g in
+                        guard zoom > 1 else { return }
+                        offset = CGSize(width: baseOffset.width + g.translation.width,
+                                        height: baseOffset.height + g.translation.height)
+                    }
+                    .onEnded { _ in baseOffset = offset })
+                .onTapGesture(count: 2) {
+                    withAnimation(.snappy) { zoom = 1; baseZoom = 1; offset = .zero; baseOffset = .zero }
+                }
         }
+        .clipped()
         .navigationTitle("Camera")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

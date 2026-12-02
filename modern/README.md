@@ -26,7 +26,7 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
   when Klipper is down. The same commands the iPad app sends.
 - **Printer screen:** the printer's own touchscreen, which you can tap and scroll, through PrintDeck's screen mirror
   service on the printer (`tools/screen-mirror/install.sh <printer-ip>`).
-- **Camera:** tap the camera card for a full-screen view, with the case light switch.
+- **Camera:** tap the camera card for a full-screen view (pinch to zoom, double-tap to reset), with the case light switch.
 - **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
   open).
 
