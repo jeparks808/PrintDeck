@@ -22,9 +22,9 @@ models ([Design](#design)), and shows the **bed mesh** in 3D ([Bed mesh](#bed-me
 
 **What it adds over the printer's web page and ElegooSlicer**, with screenshots of each page:
 [docs/FEATURES.md](../docs/FEATURES.md). Downloads are on the [Releases](https://github.com/jeparks808/PrintDeck/releases)
-page; see [CHANGELOG.md](CHANGELOG.md) for what changed.
+page; see [CHANGELOG.md](CHANGELOG.md) for what changed. To put it on your iPad, see [Install](#install).
 
-**Contents:** [How it works](#how-it-works) · [Move / Home](#move--home) · [3D toolpath viewer](#3d-toolpath-viewer) ·
+**Contents:** [Install](#install) · [How it works](#how-it-works) · [Move / Home](#move--home) · [3D toolpath viewer](#3d-toolpath-viewer) ·
 [Slice](#slice) · [Design](#design) · [Bed mesh](#bed-mesh) · [Using it](#using-it) ·
 [SDCP commands used](#sdcp-commands-used) · [Code layout](#code-layout) · [Build and install](#build-and-install) · [Simulator](#simulator) ·
 [Logging in over SSH](#logging-in-over-ssh) · [Security note](#security-note) · [License](#license) · [Credits](#credits)
@@ -71,6 +71,38 @@ brightened, and all are cached in `Library/Caches/PrintDeckThumbs`. See [3D tool
 | Bed mesh | Printing (simulator) | Finished alert (simulator) |
 |---|---|---|
 | ![](../docs/bed-mesh.png) | ![](../docs/printing-sim.png) | ![](../docs/finished-sim.png) |
+
+## Install
+PrintDeck needs a **jailbroken** iPad on iOS 5 (it's made for the iPad 1 on iOS 5.1.1). Use whichever of these suits
+you; they install the same package, and each one also updates an older PrintDeck.
+
+**From Cydia, on the iPad (no computer):**
+1. In Cydia, tap **Sources**, then **Edit**, then **Add**.
+2. Enter `https://jeparks808.github.io/PrintDeck/` and tap **Add Source**.
+3. Search for **PrintDeck** and tap **Install**, then **Confirm**.
+
+New versions show up in Cydia's **Changes** tab. iOS 5 on its own can't open most of today's secure (HTTPS) sites,
+GitHub included, so this needs **TLSFix** (by nfzerox and Requis) installed on the iPad first. If Cydia says it
+can't load the source, use the next way.
+
+**From a computer (Linux or macOS), in one command:**
+```bash
+legacy/tools/install-on-ipad.sh <ipad-address>
+```
+The address is on the iPad under Settings → Wi-Fi → the blue arrow beside the network. The script downloads the
+newest release on the computer, so the iPad doesn't need TLSFix. It needs OpenSSH on the iPad (from Cydia), and asks for the iPad's root
+password once: `alpine` unless you've changed it (change it with `passwd`; see [Security note](#security-note)). Give a
+`.deb` file after the address to install that one instead.
+
+**By hand:** download the `.deb` from the [Releases](https://github.com/jeparks808/PrintDeck/releases) page, copy it
+to the iPad, then as root run `dpkg -i` on it and `su mobile -c uicache`.
+
+**For maintainers:** the Cydia source is published by the *Cydia source* workflow
+([.github/workflows/cydia-source.yml](../.github/workflows/cydia-source.yml)) each time a release is published. It
+takes the release's `.deb`, makes the source's index files with `legacy/tools/make-cydia-source.py`, and puts them on
+GitHub Pages (Settings → Pages → Source must be **GitHub Actions**). It's on Pages because Cydia adds every source as
+`deb <url> ./`, and the old APT on iOS 5 doesn't follow the redirects that release downloads and
+raw.githubusercontent.com answer with.
 
 ## How it works
 ```
