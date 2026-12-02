@@ -25,6 +25,9 @@ is now `legacy/tools/make-profiles.py`).
 - **Printer touchscreen on the Camera page (COSMOS).** **Touchscreen** shows the printer's own screen, live, beside
   the camera, and taps and drags on it reach the printer. It needs PrintDeck's small mirror service on the printer:
   `tools/screen-mirror/install.sh <printer-ip>`.
+- **Larger touchscreen on the Camera page.** The touchscreen fills the page with the camera in a small window in one
+  corner, like picture in picture on FaceTime. Drag the camera to another corner; **Side by side** switches back.
+  Swipes on the touchscreen no longer risk closing the page.
 - **Lifetime print time can't be edited any more.** On COSMOS, PrintDeck reads the stock firmware's total from the
   printer (`/board-resource/sysconf.cfg`, which Moonraker serves) and adds COSMOS's own print time. The
   ••• → Lifetime print time… entry is gone, and a total typed in earlier is no longer used.
