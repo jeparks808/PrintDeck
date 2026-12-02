@@ -1,7 +1,8 @@
 # PrintDeck for the iPad 1 (iOS 5)
 
-> This is the original iPad 1 app, in `legacy/`. The app for current iPhones and iPads is in
-> [`modern/`](../modern/README.md). Paths below are from the repository root.
+> This is **legacy PrintDeck**, the original iPad 1 app, in `legacy/`. The app for current iPhones and iPads is
+> **modern PrintDeck**, in [`modern/`](../modern/README.md). They are separate apps with no shared code; the
+> [main README](../README.md#two-apps-legacy-and-modern) compares them. Paths below are from the repository root.
 
 > **Work in progress.** PrintDeck is used every day with a real Centauri Carbon and works to an extent, but it is an
 > ongoing project. Don't treat a feature as working unless this README says it was checked on the real printer
