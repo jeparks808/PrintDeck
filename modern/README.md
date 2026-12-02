@@ -31,6 +31,10 @@ Support for Elegoo's SDCP protocol (stock and OpenCentauri patched firmware) is 
   print it again. The dashboard shows the lifetime figure under the job.
 - **Files:** swipe a file to rename or delete it, and upload G-code from the Files app (and print it straight away).
 - **Speed:** a 20–200 % slider next to the four presets.
+- **3D toolpath:** "View in 3D" on the job card and in a file's details. Drag to turn, pinch to zoom, two fingers to
+  move; colour by filament, line type or height; the slider steps through the layers. For the running job it
+  follows the print line by line, with a marker at the nozzle. Large files take a while to download from the printer
+  (about 3 MB/s).
 - **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
   open).
 

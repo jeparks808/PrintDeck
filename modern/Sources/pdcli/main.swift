@@ -5,8 +5,18 @@ import PrintDeckCore
 //   swift run pdcli 192.168.0.185          status once
 //   swift run pdcli 192.168.0.185 watch    status every 2 s
 //   swift run pdcli 192.168.0.185 files    newest files
+//   swift run pdcli toolpath <file.gcode>  parse a local G-code file and time it
 
 let args = CommandLine.arguments.dropFirst()
+if args.first == "toolpath", let path = args.dropFirst().first {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped)
+    let t0 = Date()
+    let tp = Toolpath.parse(data)
+    print(String(format: "%.1f MB -> %d layers, %d segments (min %.2f mm), top %.2f mm, %d colours, in %.2f s",
+                 Double(data.count) / 1e6, tp.layerCount, tp.segmentCount, tp.minLength, tp.maxZ,
+                 tp.filamentColors.count, Date().timeIntervalSince(t0)))
+    exit(0)
+}
 guard let address = args.first else {
     print("usage: pdcli <printer-address> [status|watch|files|camera]")
     exit(2)

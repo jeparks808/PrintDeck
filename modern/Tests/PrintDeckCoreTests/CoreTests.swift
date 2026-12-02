@@ -171,3 +171,71 @@ func fixture(_ name: String) throws -> Any {
     #expect(t == 3626837)
     #expect(formatLifetime(3626837 + 3140.67) == "1008h 19m")
 }
+
+@Test func toolpathLayersTypesAndPosition() {
+    let g = """
+    ; filament_colour = #FF0000;#00FF00
+    G90
+    M82
+    ;TYPE:Custom
+    G1 X0 Y0 Z0.2 E5 ; purge, ignored
+    ;LAYER_CHANGE
+    ;Z:0.2
+    ;TYPE:Outer wall
+    G1 X10 Y0 E6
+    G1 X10 Y10 E7
+    G0 X20 Y20
+    ;TYPE:Sparse infill
+    G1 X30 Y20 E8
+    ;LAYER_CHANGE
+    ;Z:0.4
+    G1 Z0.4
+    T1
+    ;TYPE:Inner wall
+    G2 X40 Y20 I5 J0 E9
+    G1 X40 Y20.1 E9.01
+    """
+    let tp = Toolpath.parse(Data(g.utf8))
+    #expect(tp.filamentColors == [0xFF0000, 0x00FF00])
+    #expect(tp.layerCount == 2)
+    #expect(tp.layerZ == [0.2, 0.4])
+    #expect(tp.layerStart.first == 0)
+    #expect(tp.layerStart.last == tp.segmentCount)
+    let layer0 = tp.layerStart[1]
+    #expect(layer0 == 3)
+    #expect(tp.lineType(0) == .outerWall)
+    #expect(tp.lineType(2) == .sparseInfill)
+    #expect(tp.tool(layer0) == 1)
+    #expect(tp.lineType(layer0) == .innerWall)
+    #expect(tp.segmentCount > 4)   // the arc became several lines
+    #expect(tp.maxZ == 0.4)
+    #expect(tp.minX == 0 && tp.maxX == 40)
+    // Before the first wall line nothing is printed; at the end of the file everything is.
+    let firstWall = Data(g.utf8).range(of: Data("G1 X10 Y0 E6".utf8))!.lowerBound
+    #expect(tp.segmentsDone(at: firstWall) == 0)
+    #expect(tp.segmentsDone(at: g.utf8.count) == tp.segmentCount)
+    #expect(tp.layer(ofSegment: 0) == 0)
+    #expect(tp.layer(ofSegment: tp.segmentCount - 1) == 1)
+}
+
+@Test func toolpathCuraLayers() {
+    let g = """
+    ;LAYER_COUNT:2
+    ;LAYER:0
+    G0 Z0.3
+    ;TYPE:WALL-OUTER
+    G1 X10 Y0 E1
+    ;TYPE:FILL
+    G1 X10 Y10 E2
+    ;LAYER:1
+    G0 Z0.5
+    ;TYPE:SKIN
+    G1 X0 Y10 E3
+    """
+    let tp = Toolpath.parse(Data(g.utf8))
+    #expect(tp.layerCount == 2)
+    #expect(tp.layerZ == [0.3, 0.5])
+    #expect(tp.lineType(0) == .outerWall)
+    #expect(tp.lineType(1) == .sparseInfill)
+    #expect(tp.lineType(2) == .solidInfill)
+}

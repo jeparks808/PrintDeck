@@ -43,6 +43,9 @@ final class PrinterStore {
     private(set) var totals: HistoryTotals?
     /// Print time the firmware counted before COSMOS (remembered, in case the printer stops serving it).
     private(set) var earlierPrintTime: Double = UserDefaults.standard.double(forKey: "PDEarlierPrintTime")
+    /// Toolpaths for the 3D view: the running (or last) job's, and the last file opened from Files.
+    let jobToolpath = ToolpathLoader()
+    let fileToolpath = ToolpathLoader()
     /// An upload in progress: the file's name.
     private(set) var uploading: String?
     /// A job that just finished, failed, was cancelled or paused; shown as a banner until dismissed.

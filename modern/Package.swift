@@ -16,7 +16,8 @@ let package = Package(
     ],
     targets: [
         // Printer communication and models: no UI, builds and tests on Linux.
-        .target(name: "PrintDeckCore"),
+        // Always optimised: the G-code parser is ~8x faster, which matters for 100 MB+ files even in debug builds.
+        .target(name: "PrintDeckCore", swiftSettings: [.unsafeFlags(["-O"])]),
         // The SwiftUI app (iOS). Its files are wrapped in `#if canImport(SwiftUI)` so the package still builds on Linux.
         .target(name: "PrintDeck", dependencies: ["PrintDeckCore"]),
         .executableTarget(name: "pdcli", dependencies: ["PrintDeckCore"]),

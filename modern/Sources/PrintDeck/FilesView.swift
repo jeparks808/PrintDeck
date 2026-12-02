@@ -155,6 +155,13 @@ struct FileDetailView: View {
                 }
             }
             Section {
+                NavigationLink(value: Route.toolpath(path: file.path, live: false)) {
+                    Label("View the toolpath in 3D", systemImage: "cube.transparent")
+                }
+            } footer: {
+                Text(file.size > 30_000_000 ? "A big file: downloading it to the phone takes about \(max(1, Int(Double(file.size) / 3_200_000 / 60))) min." : "")
+            }
+            Section {
                 Button("Print this file", systemImage: "printer.fill") { confirmPrint = true }
                     .disabled(busy || !store.connected)
             } footer: {

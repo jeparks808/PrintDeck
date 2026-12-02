@@ -10,15 +10,18 @@ iPhone against the COSMOS printer.
 - [x] Full-screen camera.
 - [x] Print finished / failed / cancelled / paused alerts, as a banner and an iOS notification.
 
-## Batch 2 — print control, history and files (this batch)
+## Batch 2 — print control, history and files (done, #23)
 - [x] Custom print speed (20–200 % slider), as well as the four presets.
 - [x] Lifetime print time (the original firmware's count plus COSMOS's, as on the printer's About page).
 - [x] Print history with totals; tap a job to print it again.
 - [x] Delete and rename files.
 - [x] Upload G-code from the Files app (optionally starting it) — the iPad app can't.
 
-## Batch 3 — seeing the print
-- [ ] 3D toolpath viewer for files and the running job (Metal or SceneKit; far faster than the iPad 1's).
+## Batch 3 — seeing the print (this batch)
+- [x] 3D toolpath viewer for files and the running job (SceneKit), coloured by filament, line type or height, with a
+      layer slider. Every extrusion is shown (the iPad 1 only manages the outer walls).
+- [x] Follows the running job line by line from the printer's position in the file, with a nozzle marker — the iPad
+      follows by layer.
 
 ## Batch 4 — designing and slicing
 - [ ] Design (CAD) page with the iPad's shapes and the `.pddesign` format, so designs move between the two apps.

@@ -75,6 +75,7 @@ struct DashboardView: View {
                 case .screen: ScreenMirrorView()
                 case .camera: FullCameraView()
                 case .history: HistoryView()
+                case .toolpath(let path, let live): ToolpathView(path: path, live: live)
                 }
             }
             .navigationDestination(for: PrintFile.self) { FileDetailView(file: $0) }
@@ -95,6 +96,7 @@ enum Route: Hashable {
     case screen
     case camera
     case history
+    case toolpath(path: String, live: Bool)
 }
 
 /// "Print finished" and friends, until you dismiss it.
@@ -277,6 +279,11 @@ struct JobCard: View {
                 if !s.message.isEmpty, s.state != .printing {
                     Text(s.message).font(.caption).foregroundStyle(.orange)
                 }
+                NavigationLink(value: Route.toolpath(path: s.filename, live: true)) {
+                    Label(s.state.isActive ? "Follow in 3D" : "View in 3D", systemImage: "cube.transparent")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
             } else {
                 Text(store.connected ? "Nothing printing. Start a print from Files." : "—")
                     .foregroundStyle(.secondary)

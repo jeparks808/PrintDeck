@@ -77,6 +77,8 @@ public struct PrinterSnapshot: Sendable, Equatable {
     public var zOffset: Double?
     /// Whether any stepper motor is powered; `nil` when the printer doesn't say.
     public var motorsOn: Bool?
+    /// How far the printer has read the job's file, in bytes (Klipper's `virtual_sdcard.file_position`).
+    public var filePosition: Int = 0
 
     public init() {}
 }
