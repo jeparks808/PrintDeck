@@ -85,6 +85,10 @@ New versions show up in Cydia's **Changes** tab. iOS 5 on its own can't open mos
 GitHub included, so this needs **TLSFix** (by nfzerox and Requis) installed on the iPad first. If Cydia says it
 can't load the source, use the next way.
 
+If the download stops partway with an SSL error (such as `-9806`), tap **Install** again. iOS 5's old secure
+connections sometimes drop on a download this size (about 4 MB), even with TLSFix, and a second try almost always
+finishes.
+
 **From a computer (Linux or macOS), in one command:**
 ```bash
 legacy/tools/install-on-ipad.sh <ipad-address>
