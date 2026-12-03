@@ -41,7 +41,8 @@ PrintDeck_FILES = \
 	Sources/Design/PDDesign.m \
 	Sources/Design/PDDesignView.m \
 	Sources/Design/PDDesignPage.m \
-	Sources/App/PDMainViewController.m
+	Sources/App/PDMainViewController.m \
+	Sources/Common/BatteryBadge.m
 PrintDeck_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CFNetwork AudioToolbox GLKit OpenGLES
 PrintDeck_CFLAGS = -fobjc-arc $(foreach d,$(wildcard Sources/*),-I$(d))
 
