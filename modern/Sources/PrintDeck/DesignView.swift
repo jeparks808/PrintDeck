@@ -112,7 +112,7 @@ struct DesignView: View {
         }
     }
 
-    static let modelTypes: [UTType] = [UTType(filenameExtension: "stl"), UTType(filenameExtension: "obj")].compactMap { $0 } + [.data]
+    static let modelTypes: [UTType] = ModelFile.extensions.compactMap { UTType(filenameExtension: $0) } + [.data]
 
     private func consumePending() {
         if let u = store.pendingModel { store.pendingModel = nil; store.design.importModel(u) }
@@ -301,7 +301,7 @@ enum DesignPrompt: Hashable {
     var message: String {
         switch self {
         case .rename: ""
-        case .download: "A link to an STL or OBJ file."
+        case .download: "A link to an STL, OBJ or 3MF file."
         case .savePart: "It will be in Models… for any design."
         case .scale: "%"
         default: "mm"
@@ -869,7 +869,7 @@ private struct ModelPicker: View {
                 ForEach(DesignModel.handyModels, id: \.url) { h in row(h.url, h.note) }
             }
             Section("Models on this device") {
-                if models.isEmpty { Text("STL and OBJ files in Files › PrintDeck show here.").foregroundStyle(.secondary) }
+                if models.isEmpty { Text("STL, OBJ and 3MF files in Files › PrintDeck show here.").foregroundStyle(.secondary) }
                 ForEach(models, id: \.self) { u in row(u, nil) }
                     .onDelete { idx in for i in idx { try? FileManager.default.removeItem(at: models[i]) }; models = DesignModel.modelFiles(in: DesignFiles.root) }
             }

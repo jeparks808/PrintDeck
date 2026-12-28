@@ -55,6 +55,9 @@ so far, not yet on the real printer.
   download from the printer (about 3 MB/s).
 - **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
   open).
+- **Models in:** STL, OBJ and 3MF, from Files, the share sheet or a link, to the Design page or the slicer. A 3MF (from Claude
+  3D Builds, ElegooSlicer, OrcaSlicer or a CAD program) comes in as everything on its plate, in one piece and without its
+  colours; modifiers and support blockers are left out. A second file with the same name is kept beside the first.
 - **AI (Claude):** on the Design page, *Describe it* turns a sentence into an editable model made of the page's own
   shapes (and *Change it* revises it). On the Slice page, the Check tab gives advice from rules and from Claude, applied
   with one tap. Claude is asked from the phone with your own API key (typed in AI settings and kept in the Keychain),

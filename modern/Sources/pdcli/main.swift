@@ -10,6 +10,7 @@ import PrintDeckCore
 //   swift run pdcli discover [udp-port]    printers on the network (SDCP discovery port, default 3000)
 //   swift run pdcli toolpath <file.gcode>  parse a local G-code file and time it
 //   swift run pdcli library <dir>          every Design library item as an STL (to check pictures and names)
+//   swift run pdcli model <file>             what an STL, OBJ or 3MF file comes in as: triangles and size
 //   swift run pdcli supports <model> <out.stl>  a model (file or built-in name) with smart supports
 
 let args = CommandLine.arguments.dropFirst()
@@ -29,6 +30,20 @@ if args.first == "supports", let src = args.dropFirst().first, let dst = args.dr
     let s = SmartSupports.build(t, angle: 50, gap: 0.44)
     try ModelFile.writeSTL(t + s.tris, to: URL(fileURLWithPath: dst))
     print("\(s.tips) tips, \(s.trunks) trunks, \(s.tris.count / 9) support triangles")
+    exit(0)
+}
+if args.first == "model", let path = args.dropFirst().first {
+    // What an STL, OBJ or 3MF file comes in as.
+    let t0 = Date()
+    do {
+        let t = try ModelFile.read(URL(fileURLWithPath: path))
+        let seconds = Date().timeIntervalSince(t0)
+        let size = (0..<3).map { a in
+            let v = stride(from: a, to: t.count, by: 3).lazy.map { t[$0] }
+            return String(format: "%.2f", (v.max() ?? 0) - (v.min() ?? 0))
+        }
+        print("\(t.count / 9) triangles, \(size.joined(separator: " × ")) mm, in \(String(format: "%.2f", seconds)) s")
+    } catch { print(error.localizedDescription); exit(1) }
     exit(0)
 }
 if args.first == "library", let dir = args.dropFirst().first {

@@ -314,14 +314,17 @@ final class DesignModel {
 
     func download(_ link: String) {
         guard let url = URL(string: link.trimmingCharacters(in: .whitespaces)), url.scheme?.hasPrefix("http") == true else {
-            alert = ("Not a link", "Paste a link to an STL or OBJ file."); return
+            alert = ("Not a link", "Paste a link to an STL, OBJ or 3MF file."); return
         }
         busy = "Downloading…"
         Task {
             do {
                 let (tmp, resp) = try await URLSession.shared.download(from: url)
                 var name = resp.suggestedFilename ?? url.lastPathComponent
-                if !["stl", "obj"].contains((name as NSString).pathExtension.lowercased()) { name += ".stl" }
+                if !ModelFile.extensions.contains((name as NSString).pathExtension.lowercased()) {
+                    let zip = (try? Data(contentsOf: tmp, options: .alwaysMapped)).map(ModelFile.is3MF) ?? false
+                    name += zip ? ".3mf" : ".stl"
+                }
                 let dest = DesignFiles.root.appendingPathComponent(DesignFiles.safe(name))
                 try? FileManager.default.removeItem(at: dest)
                 try FileManager.default.moveItem(at: tmp, to: dest)
@@ -802,7 +805,7 @@ final class DesignModel {
     static func modelFiles(in dir: URL) -> [URL] {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return items.filter { ["stl", "obj"].contains($0.pathExtension.lowercased()) }
+        return items.filter(ModelFile.isModel)
             .sorted { a, b in
                 let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
