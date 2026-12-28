@@ -269,11 +269,14 @@ private struct SlicePrepare: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.white).padding(6)
                         .background(Color.red.opacity(0.8), in: Capsule())
                 }
-                Text(hint).font(.caption2).foregroundStyle(.white.opacity(0.8)).padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.black.opacity(0.45), in: Capsule())
+                Text(hint).font(.caption2).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
             }
             .padding(8)
+            .padding(.leading, 44)   // clear of the toolbar (8 + 36 wide), whose last button reaches the bottom
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
         }
     }
 
