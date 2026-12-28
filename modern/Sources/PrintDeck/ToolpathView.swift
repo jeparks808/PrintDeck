@@ -259,7 +259,7 @@ struct ToolpathScene: UIViewRepresentable {
 
     /// Printer mm → scene: x right, y up (print height), bed Y toward the back is away from the camera (−z).
     private static let half = Float(CentauriPlate.printable / 2)
-    private static func pt(_ x: Float, _ y: Float, _ z: Float) -> SCNVector3 { SCNVector3(x - half, z, half - y) }
+    static func pt(_ x: Float, _ y: Float, _ z: Float) -> SCNVector3 { SCNVector3(x - half, z, half - y) }
 
     private func build(_ c: Coordinator) {
         let tp = toolpath
@@ -282,7 +282,7 @@ struct ToolpathScene: UIViewRepresentable {
         scene.rootNode.addChildNode(c.node)
         c.nozzle.isHidden = true
         scene.rootNode.addChildNode(c.nozzle)
-        scene.rootNode.addChildNode(plate())
+        scene.rootNode.addChildNode(Self.plate())
         c.center = Self.pt((tp.minX + tp.maxX) / 2, (tp.minY + tp.maxY) / 2, tp.maxZ / 3)
         c.radius = max(40, max(tp.maxX - tp.minX, tp.maxY - tp.minY, tp.maxZ) * 0.75)
         let cam = SCNNode()
@@ -330,21 +330,23 @@ struct ToolpathScene: UIViewRepresentable {
         }
     }
 
+    /// A tool's filament colour from the file, r g b 0…1.
+    static func filament(_ tp: Toolpath, _ tool: Int) -> (Float, Float, Float) {
+        let colors = tp.filamentColors
+        guard !colors.isEmpty else { return (1.0, 0.58, 0.2) }
+        let v = colors[min(tool, colors.count - 1)]
+        return (Float((v >> 16) & 255) / 255, Float((v >> 8) & 255) / 255, Float(v & 255) / 255)
+    }
+
     private func colorSource(_ tp: Toolpath) -> SCNGeometrySource {
         var out = [Float](repeating: 0, count: tp.segmentCount * 6)
         let top = max(0.01, tp.maxZ)
-        func filament(_ tool: Int) -> (Float, Float, Float) {
-            let colors = tp.filamentColors
-            guard !colors.isEmpty else { return (1.0, 0.58, 0.2) }
-            let v = colors[min(tool, colors.count - 1)]
-            return (Float((v >> 16) & 255) / 255, Float((v >> 8) & 255) / 255, Float(v & 255) / 255)
-        }
         for s in 0..<tp.segmentCount {
             let t = tp.points[s * 6 + 2] / top   // 0 at the bed, 1 at the top
             var rgb: (Float, Float, Float)
             switch coloring {
             case .filament:
-                var f = filament(tp.tool(s))
+                var f = Self.filament(tp, tp.tool(s))
                 // Lift dark filament so it shows on the dark background, then shade by height.
                 let lum = 0.3 * f.0 + 0.59 * f.1 + 0.11 * f.2
                 if lum < 0.25 { let l = 0.25 - lum; f = (f.0 + l, f.1 + l, f.2 + l) }
@@ -369,7 +371,7 @@ struct ToolpathScene: UIViewRepresentable {
     }
 
     /// The Centauri Carbon's plate and its printable square, just under the first layer.
-    private func plate() -> SCNNode {
+    static func plate() -> SCNNode {
         let node = SCNNode()
         let t = CentauriPlate.triangles
         let tv = stride(from: 0, to: t.count, by: 2).map { Self.pt(t[$0], t[$0 + 1], -0.3) }
@@ -392,13 +394,42 @@ struct ToolpathScene: UIViewRepresentable {
 
 // MARK: Page
 
+/// How Follow in 3D shows the print and the camera.
+enum FollowLayout: String, CaseIterable, Identifiable {
+    case modelWithCamera, cameraWithModel, sideBySide, modelOnly
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .modelWithCamera: "3D large, camera small"
+        case .cameraWithModel: "Camera large, 3D small"
+        case .sideBySide: "Side by side"
+        case .modelOnly: "3D only"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .modelWithCamera: "pip"
+        case .cameraWithModel: "pip.fill"
+        case .sideBySide: "rectangle.split.2x1"
+        case .modelOnly: "cube"
+        }
+    }
+}
+
 /// A file's toolpath in 3D. For the running job (`live`), it follows the print: everything printed so far, the
-/// current layer up to the nozzle, and the rest as a ghost. Drag the slider to look through the layers.
+/// current layer up to the nozzle, and an outline of the rest (`FollowScene`). Drag the slider to look through the
+/// layers.
 struct ToolpathView: View {
     let path: String
     let live: Bool
     @Environment(PrinterStore.self) private var store
     @AppStorage("PDToolpathColoring") private var coloring: ToolpathColoring = .filament
+    @AppStorage("PDFollowRest") private var showRest = true
+    @AppStorage("PDFollowView") private var viewpoint: FollowViewpoint = .camera
+    @AppStorage("PDFollowLayout") private var layout: FollowLayout = .modelWithCamera
+    @AppStorage("PDFollowPipCorner") private var corner = 3   // as in ScreenMirrorView
+    @AppStorage("PDCameraOn") private var cameraOn = true
+    @State private var motion = FollowMotion()
     @State private var following = true
     @State private var layer: Double = 0
     @State private var reset = 0
@@ -411,7 +442,11 @@ struct ToolpathView: View {
             ZStack {
                 Color(white: 0.08)
                 if let tp = l.toolpath, l.path == path, tp.segmentCount > 0 {
-                    ToolpathScene(toolpath: tp, coloring: coloring, ranges: ranges(tp), resetToken: reset)
+                    if live {
+                        follow(tp)
+                    } else {
+                        ToolpathScene(toolpath: tp, coloring: coloring, ranges: ranges(tp), resetToken: reset)
+                    }
                 } else if let e = l.error, l.path == path {
                     VStack(spacing: 10) {
                         Label(e, systemImage: "exclamationmark.triangle").multilineTextAlignment(.center)
@@ -432,10 +467,18 @@ struct ToolpathView: View {
         .navigationTitle(PrintFile(path: path, modified: .now, size: 0).displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if live, hasCamera {
+                Menu {
+                    Picker("Layout", selection: $layout) {
+                        ForEach(FollowLayout.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                    }
+                } label: { Label("Layout", systemImage: layout.icon) }
+            }
             Menu {
                 Picker("Colour by", selection: $coloring) {
                     ForEach(ToolpathColoring.allCases) { Text($0.rawValue).tag($0) }
                 }
+                if live { Toggle("Show what's left", isOn: $showRest) }
                 Button("Reset view", systemImage: "arrow.counterclockwise") { reset += 1 }
             } label: { Label("View", systemImage: "paintpalette") }
         }
@@ -444,11 +487,52 @@ struct ToolpathView: View {
             l.load(path, from: store.client, size: store.files.first { $0.path == path }?.size ?? 0)
             if !live, let tp = l.toolpath, l.path == path { layer = Double(tp.layerCount) }
         }
+        .task(id: motionKey) {
+            guard motionKey != nil, let client = store.client, let tp = l.toolpath else { return }
+            await motion.run(client, tp)
+        }
         .onChange(of: l.toolpath?.layerCount) { _, n in if !live, let n { layer = Double(n) } }
+    }
+
+    private var hasCamera: Bool { cameraOn && store.cameraStream != nil }
+
+    /// The running job in 3D with the live camera, as on the Printer screen page: tap the small window to swap them,
+    /// drag it to another corner.
+    private func follow(_ tp: Toolpath) -> some View {
+        let scene = FollowScene(toolpath: tp, coloring: coloring, ranges: ranges(tp), motion: motion, showsRest: showRest,
+                                viewpoint: viewpoint, resetToken: reset)
+        let camera = CameraView(url: store.cameraStream, showsFPS: false)
+        return GeometryReader { geo in
+            switch hasCamera ? layout : .modelOnly {
+            case .modelOnly:
+                scene
+            case .modelWithCamera:
+                PictureInPicture(corner: $corner, size: geo.size, swap: { withAnimation(.snappy) { layout = .cameraWithModel } }) {
+                    scene
+                } small: { camera }
+            case .cameraWithModel:
+                PictureInPicture(corner: $corner, size: geo.size, swap: { withAnimation(.snappy) { layout = .modelWithCamera } }) {
+                    ZoomableCamera()
+                } small: { scene.aspectRatio(4 / 3, contentMode: .fit) }
+            case .sideBySide:
+                let stack = geo.size.width > geo.size.height ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+                stack {
+                    scene
+                    camera
+                }
+            }
+        }
     }
 
     /// Whether the running job is this file.
     private var jobIsThis: Bool { live && store.snapshot?.filename == path }
+
+    /// Set while there's a machine to follow: this job is running and its toolpath is here.
+    private var motionKey: String? {
+        guard jobIsThis, store.snapshot?.state.isActive == true, loader.path == path, let tp = loader.toolpath, tp.segmentCount > 0
+        else { return nil }
+        return "\(store.client?.host ?? "") \(path) \(tp.fileBytes)"
+    }
 
     private func liveSegments(_ tp: Toolpath) -> Int? {
         guard jobIsThis, let s = store.snapshot else { return nil }
@@ -497,13 +581,59 @@ struct ToolpathView: View {
             Slider(value: Binding(get: { following && canFollow ? Double(shownLayer) : layer },
                                   set: { following = false; layer = $0 }),
                    in: 1...Double(max(2, tp.layerCount)), step: 1)
+            if live { viewpoints }
             if coloring == .lineType { legend(tp) }
-            Text(String(format: "%d lines (merged to ≥%.1f mm) · %.1f MB of G-code · %.1f mm tall",
-                        tp.segmentCount, tp.minLength, Double(tp.fileBytes) / 1e6, tp.maxZ))
-                .font(.caption2).foregroundStyle(.secondary)
+            if live {
+                if coloring != .lineType { followLegend(tp, printing: canFollow && store.snapshot?.state.isActive == true) }
+                if let s = store.snapshot, jobIsThis, s.state.isActive {
+                    Text(["\(Int((s.progress * 100).rounded(.down)))%",
+                          store.remaining.map { "\(formatDuration($0)) left" }].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(String(format: "%d lines (merged to ≥%.1f mm) · %.1f MB of G-code · %.1f mm tall",
+                            tp.segmentCount, tp.minLength, Double(tp.fileBytes) / 1e6, tp.maxZ))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
         }
         .padding()
         .background(Color(white: 0.11))
+    }
+
+    /// Where to look from. Tapping the one that's on goes back to it after turning the view by hand.
+    private var viewpoints: some View {
+        let row = HStack(spacing: 6) {
+            ForEach(FollowViewpoint.allCases) { v in
+                Button(v.label) {
+                    viewpoint = v
+                    reset += 1
+                }
+                .tint(viewpoint == v ? .orange : .gray)
+                .accessibilityAddTraits(viewpoint == v ? .isSelected : [])
+            }
+        }
+        .font(.caption)
+        .buttonStyle(.bordered)
+        .fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal, showsIndicators: false) { row }   // large text, small phones
+        }
+    }
+
+    /// What the colours mean while following: this layer, what's printed, and what's left.
+    private func followLegend(_ tp: Toolpath, printing: Bool) -> some View {
+        func item(_ name: String, _ color: UIColor) -> some View {
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 2).fill(Color(uiColor: color)).frame(width: 12, height: 8)
+                Text(name).font(.caption2)
+            }
+        }
+        return HStack(spacing: 12) {
+            if let c = FollowScene.highlight(tp, coloring) { item(printing && following ? "Printing now" : "This layer", c) }
+            if let c = FollowScene.printedColor(tp, coloring) { item("Printed", c) }
+            if showRest { item("Still to print", UIColor(white: 0.32, alpha: 1)) }
+        }
     }
 
     private func legend(_ tp: Toolpath) -> some View {

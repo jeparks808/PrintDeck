@@ -121,6 +121,10 @@ final class SocketWebSocket: WebSocketLink, @unchecked Sendable {
                 var payload = n > 0 ? try readBytes(n) : []
                 if let mask { for i in payload.indices { payload[i] ^= mask[i % 4] } }
                 if op == 8 { throw PrinterError.badReply("websocket closed") }
+                if op == 9 {   // ping: answer with the same payload, or the server hangs up
+                    let mask = (0..<4).map { _ in UInt8.random(in: 0...255) }
+                    try sendFrame([0x8A, 0x80 | UInt8(min(125, payload.count))] + mask + payload.prefix(125).enumerated().map { $1 ^ mask[$0 % 4] })
+                }
                 if op == 1 { deliver(String(decoding: payload, as: UTF8.self)) }
             }
         } catch { finish(error) }

@@ -176,6 +176,11 @@ final class PrinterStore {
             pendingDesign = arg("name")
             route = .design
         case "toolpath":
+            // Also view=front… (FollowViewpoint), layout=sideBySide… (FollowLayout), colour=Height… (ToolpathColoring) and rest=0|1, for Follow in 3D.
+            if let v = arg("view").flatMap(FollowViewpoint.init(rawValue:)) { UserDefaults.standard.set(v.rawValue, forKey: "PDFollowView") }
+            if let l = arg("layout").flatMap(FollowLayout.init(rawValue:)) { UserDefaults.standard.set(l.rawValue, forKey: "PDFollowLayout") }
+            if let c = arg("colour").flatMap(ToolpathColoring.init(rawValue:)) { UserDefaults.standard.set(c.rawValue, forKey: "PDToolpathColoring") }
+            if let r = arg("rest") { UserDefaults.standard.set(r != "0", forKey: "PDFollowRest") }
             if let p = arg("path") { route = .toolpath(path: p, live: arg("live") == "1") }
         case "file":
             if let p = arg("path") {

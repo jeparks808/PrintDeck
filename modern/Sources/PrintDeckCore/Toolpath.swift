@@ -71,6 +71,11 @@ public struct Toolpath: Sendable {
     public var kinds: [UInt8] = []
     /// Per segment: the file offset just past the G-code line that drew it.
     public var ends: [UInt32] = []
+    /// Per segment: its speed in the G-code, in 0.1 mm/s; that of the travel leading to it; and the milliseconds the
+    /// head stands still between the two (retracting, lifting). For working out where the nozzle is (`MotionPlan`).
+    public var feeds: [UInt16] = []
+    public var hopFeeds: [UInt16] = []
+    public var pauses: [UInt16] = []
     /// Layer i owns segments layerStart[i] ..< layerStart[i + 1]; one more entry than layers.
     public var layerStart: [Int] = [0]
     public var layerZ: [Float] = []
@@ -134,6 +139,8 @@ private struct Parser {
     // A run of short moves being merged
     var chain = false, kx: Float = 0, ky: Float = 0, kz: Float = 0, px: Float = 0, py: Float = 0, pending = false
     var lineEnd = 0
+    // Speeds, mm/s, and seconds standing still since the last line
+    var feed = 0.0, chainFeed = 0.0, hopFeed = 0.0, segmentFeed = 0.0, pause = 0.0
 
     init(minLength: Float, maxSegments: Int) {
         tp.minLength = minLength
@@ -181,6 +188,9 @@ private struct Parser {
                 for k in 0..<6 { tp.points[out * 6 + k] = tp.points[i * 6 + k] }
                 tp.kinds[out] = tp.kinds[i]
                 tp.ends[out] = tp.ends[i]
+                tp.feeds[out] = tp.feeds[i]
+                tp.hopFeeds[out] = tp.hopFeeds[i]
+                tp.pauses[out] = tp.pauses[i]
             }
             // Swallow following segments while they continue this one and it is still short.
             var j = i + 1
@@ -203,6 +213,9 @@ private struct Parser {
         tp.points.removeSubrange((out * 6)...)
         tp.kinds.removeSubrange(out...)
         tp.ends.removeSubrange(out...)
+        tp.feeds.removeSubrange(out...)
+        tp.hopFeeds.removeSubrange(out...)
+        tp.pauses.removeSubrange(out...)
     }
 
     mutating func finish(fileBytes: Int) -> Toolpath {
@@ -305,6 +318,7 @@ private struct Parser {
             case 69: E = v
             case 73: I = v
             case 74: J = v
+            case 70: if v > 0 { feed = v / 60 }
             default: break
             }
         }
@@ -312,18 +326,23 @@ private struct Parser {
         let nx = X.isNaN ? ox : (absXYZ ? X : ox + X)
         let ny = Y.isNaN ? oy : (absXYZ ? Y : oy + Y)
         let nz = Z.isNaN ? oz : (absXYZ ? Z : oz + Z)
-        var extruding = false
+        var extruding = false, filament = 0.0
         if !E.isNaN {
             let useAbs = absE && absXYZ   // Klipper: E is relative under G91 or M83
             let de = useAbs ? E - e : E
             e = useAbs ? E : e + E
             extruding = de > 1e-6
+            filament = abs(de)
         }
         x = nx; y = ny; z = nz
         let moved = nx != ox || ny != oy
+        if !moved, feed > 0 {   // a lift or a retraction: the head stands still over the bed
+            let seconds = max(abs(nz - oz), filament) / feed
+            if seconds > 0 { flush(); pause += seconds }
+        }
         if nz != oz, !moved { flush(); return }
         guard moved else { return }
-        guard extruding, include else { flush(); return }
+        guard extruding, include else { flush(); hopFeed = feed; return }
         if code == 2 || code == 3 {
             let cx = ox + I, cy = oy + J, r = hypot(ox - cx, oy - cy)
             let a0 = atan2(oy - cy, ox - cx), a1 = atan2(ny - cy, nx - cx)
@@ -404,17 +423,19 @@ private struct Parser {
         else if !sawLayerMarker, tp.layerCount == 0 || z > tp.layerZ[tp.layerCount - 1] + 0.05 { newLayer(z) }
         else if sawLayerMarker, tp.layerCount == 0 { newLayer(z) }
         if tp.layerCount > 0, tp.segmentCount == tp.layerStart[tp.layerCount - 1] { tp.layerZ[tp.layerCount - 1] = max(tp.layerZ[tp.layerCount - 1], z) }
-        if !chain || kz != z { flush(); kx = ox; ky = oy; kz = z; chain = true }
+        if !chain || kz != z || chainFeed != feed { flush(); kx = ox; ky = oy; kz = z; chain = true }
         px = nx; py = ny; pending = true
+        chainFeed = feed
         let dx = px - kx, dy = py - ky
         if dx * dx + dy * dy >= minLength2 {
+            segmentFeed = feed
             emit(kx, ky, px, py, kz)
             kx = px; ky = py; pending = false
         }
     }
 
     mutating func flush() {
-        if chain, pending { emit(kx, ky, px, py, kz) }
+        if chain, pending { segmentFeed = chainFeed; emit(kx, ky, px, py, kz) }
         chain = false
         pending = false
     }
@@ -423,6 +444,10 @@ private struct Parser {
         tp.points.append(contentsOf: [x0, y0, z, x1, y1, z])
         tp.kinds.append(type.rawValue | (tool << 4))
         tp.ends.append(UInt32(clamping: lineEnd))
+        tp.feeds.append(UInt16(clamping: Int(segmentFeed * 10)))
+        tp.hopFeeds.append(UInt16(clamping: Int((hopFeed > 0 ? hopFeed : feed) * 10)))
+        tp.pauses.append(UInt16(clamping: Int(pause * 1000)))
+        pause = 0
         tp.layerStart[tp.layerStart.count - 1] = tp.segmentCount
         tp.minX = min(tp.minX, x0, x1); tp.maxX = max(tp.maxX, x0, x1)
         tp.minY = min(tp.minY, y0, y1); tp.maxY = max(tp.maxY, y0, y1)
@@ -434,7 +459,7 @@ private struct Parser {
 
 extension Toolpath {
     private static let magic: UInt32 = 0x5044_5450   // "PDTP"
-    private static let version: UInt32 = 1
+    private static let version: UInt32 = 2
 
     /// A compact binary copy for the on-device cache (not a stable file format).
     public func serialized() -> Data {
@@ -446,7 +471,7 @@ extension Toolpath {
         u32(UInt32(segmentCount)); u32(UInt32(layerCount)); u32(UInt32(filamentColors.count))
         u32(UInt32(clamping: fileBytes))
         for v in [minX, minY, maxX, maxY, maxZ, minLength] { f32(v) }
-        raw(points); raw(kinds); raw(ends)
+        raw(points); raw(kinds); raw(ends); raw(feeds); raw(hopFeeds); raw(pauses)
         raw(layerStart.map { UInt32($0) }); raw(layerZ); raw(filamentColors)
         return d
     }
@@ -469,10 +494,12 @@ extension Toolpath {
               let colors = u32().map(Int.init), let bytes = u32().map(Int.init),
               let x0 = f32(), let y0 = f32(), let x1 = f32(), let y1 = f32(), let z1 = f32(), let ml = f32(),
               let pts = array(segs * 6, Float.self), let kinds = array(segs, UInt8.self), let ends = array(segs, UInt32.self),
+              let feeds = array(segs, UInt16.self), let hopFeeds = array(segs, UInt16.self), let pauses = array(segs, UInt16.self),
               let starts = array(layers + 1, UInt32.self), let zs = array(layers, Float.self),
               let cols = array(colors, UInt32.self) else { return nil }
         self.init()
         points = pts; self.kinds = kinds; self.ends = ends
+        self.feeds = feeds; self.hopFeeds = hopFeeds; self.pauses = pauses
         layerStart = starts.map { Int($0) }; layerZ = zs; filamentColors = cols
         minX = x0; minY = y0; maxX = x1; maxY = y1; maxZ = z1; minLength = ml; fileBytes = bytes
         var seen = [Bool](repeating: false, count: 16)
