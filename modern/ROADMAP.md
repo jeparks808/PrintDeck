@@ -22,6 +22,10 @@ iPhone against the COSMOS printer.
       layer slider. Every extrusion is shown (the iPad 1 only manages the outer walls).
 - [x] Follows the running job line by line from the printer's position in the file, with a nozzle marker — the iPad
       follows by layer.
+- [x] Follow in 3D: solid, lit lines, the current layer in a bright colour, an outline of what's left, and a nozzle that
+      moves as the real one does, on time (Klipper's live position matched to the toolpath, with its next moves planned
+      ahead; `pdcli <printer> follow` checks both against a running print). With the live camera in a corner, and
+      snap-to views: the printer's camera, the front window, bird's eye, overview.
 
 ## Full parity list (2 Dec 2026)
 

@@ -45,9 +45,14 @@ so far, not yet on the real printer.
 - **Files:** swipe a file to rename or delete it, and upload G-code from the Files app (and print it straight away).
 - **Speed:** a 20–200 % slider next to the four presets.
 - **3D toolpath:** "View in 3D" on the job card and in a file's details. Drag to turn, pinch to zoom, two fingers to
-  move; colour by filament, line type or height; the slider steps through the layers. For the running job it
-  follows the print line by line, with a marker at the nozzle. Large files take a while to download from the printer
-  (about 3 MB/s).
+  move; colour by filament, line type or height; the slider steps through the layers. For the running job (**Follow in
+  3D**) printed lines are solid and lit, the layer being printed is in a bright colour, what's left is a light outline
+  (it can be hidden), and the nozzle moves as the real one does: Klipper's live position, matched to the toolpath, and
+  between and beyond its reports the next moves worked out as Klipper does (G-code speeds, print speed, acceleration
+  and corner limits), so it stays on time (on Elegoo's firmware it follows by layer). The live camera sits in a
+  corner: tap it to swap, drag it, or pick another layout. It looks from where the printer's own camera sits, so the
+  two match; the buttons below snap to the front window, a bird's eye view or an overview. Large files take a while to
+  download from the printer (about 3 MB/s).
 - **Print alerts:** a banner and a notification when a print finishes, fails, is cancelled or pauses (while the app is
   open).
 - **AI (Claude):** on the Design page, *Describe it* turns a sentence into an editable model made of the page's own

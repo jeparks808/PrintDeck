@@ -6,6 +6,7 @@ import PrintDeckCore
 //   swift run pdcli 192.168.0.185          status once
 //   swift run pdcli 192.168.0.185 watch    status every 2 s
 //   swift run pdcli 192.168.0.185 files    newest files
+//   swift run pdcli 192.168.0.185 follow [s]  match the live nozzle to the running job's toolpath, and how well it fits
 //   swift run pdcli discover [udp-port]    printers on the network (SDCP discovery port, default 3000)
 //   swift run pdcli toolpath <file.gcode>  parse a local G-code file and time it
 //   swift run pdcli library <dir>          every Design library item as an STL (to check pictures and names)
@@ -59,7 +60,7 @@ if args.first == "discover" {
     exit(0)
 }
 guard let address = args.first else {
-    print("usage: pdcli <printer-address> [status|watch|files|meta|history|camera|exercise]")
+    print("usage: pdcli <printer-address> [status|watch|follow|files|meta|history|camera|exercise]")
     exit(2)
 }
 let mode = args.dropFirst().first ?? "status"
@@ -131,6 +132,67 @@ do {
         try await client.cancel()
         for _ in 0..<3 { try await Task.sleep(nanoseconds: 2_500_000_000); print(describe(try await client.snapshot(objects))) }
         do { try await client.motorsOff() } catch { print("motors off: \(error.localizedDescription)") }
+    case "follow":
+        // As Follow in 3D does it. Each sample is also guessed from the ones 0.25 s before and after it, to see how
+        // close the motion drawn between samples is to the real one.
+        let job = try await client.snapshot(objects).filename
+        guard !job.isEmpty, let feed = client.motion() else { print("no running job, or no live position"); exit(1) }
+        let tp = Toolpath.parse(try Data(contentsOf: client.fileURL(job)))
+        print("\(job): \(tp.segmentCount) segments, lines \(tp.lineSpacing()) mm apart")
+        let seconds = args.dropFirst(2).first.flatMap { Double($0) } ?? 20
+        var live = NozzleTracker(tp), all: [MotionSample] = [], offsets: [Float] = [], hops = 0, last: PathPoint?
+        for try await s in feed {
+            all.append(s)
+            live.add(s)
+            let st = live.state(at: s.time)
+            if let o = live.lastOffset { offsets.append(o) }
+            if let p = st?.progress, live.lastOffset != nil {
+                if !p.isPrinting { hops += 1 }
+                if let l = last, p < l { print("went back: \(l) -> \(p)") }
+                last = p
+            }
+            print(String(format: "%.3f  X%7.2f Y%7.2f  %5.1f mm/s  ", s.time - all[0].time, s.x, s.y, s.velocity)
+                  + (live.lastOffset.map { String(format: "off %.3f  segment %d%@", $0, st?.progress.segmentsDone ?? -1, st?.progress.isPrinting == true ? "" : " (hop)") } ?? "off the path"))
+            if s.time - all[0].time > seconds { break }
+        }
+        var errors: [Float] = []
+        for skip in 0..<2 {   // every other sample, checked against the ones left out
+            var t = NozzleTracker(tp)
+            for i in stride(from: skip, to: all.count, by: 2) {
+                t.add(all[i])
+                if i >= 2 + skip, all[i].time - all[i - 2].time < 0.7, let g = t.state(at: all[i - 1].time) {
+                    errors.append(((g.x - all[i - 1].x) * (g.x - all[i - 1].x) + (g.y - all[i - 1].y) * (g.y - all[i - 1].y)).squareRoot())
+                }
+            }
+        }
+        func pct(_ a: [Float], _ p: Double) -> Float { a.isEmpty ? .nan : a.sorted()[min(a.count - 1, Int(Double(a.count) * p))] }
+        let gaps = zip(all.dropFirst(), all).map { Float($0.time - $1.time) }
+        // Predicting: from each sample to the ones after it, and the whole thing as the app runs it, 60 times a second
+        // with only the messages that had arrived by then.
+        func gap(_ g: NozzleTracker.State, _ s: MotionSample) -> Float { ((g.x - s.x) * (g.x - s.x) + (g.y - s.y) * (g.y - s.y)).squareRoot() }
+        for ahead in [1, 2, 4] {
+            var t = NozzleTracker(tp), off: [Float] = []
+            for (i, s) in all.enumerated() {
+                t.add(s)
+                if i >= 2, i + ahead < all.count, all[i + ahead].time - s.time < 0.3 * Double(ahead), let g = t.state(at: all[i + ahead].time) { off.append(gap(g, all[i + ahead])) }
+            }
+            print(String(format: "predicted %.2f s ahead: off by median %.2f, 90%% %.2f, 95%% %.2f, worst %.2f mm", 0.25 * Double(ahead), pct(off, 0.5), pct(off, 0.9), pct(off, 0.95), pct(off, 1)))
+        }
+        var truth = NozzleTracker(tp), f = NozzleFollower(tp), next = 0, seen = 0, shownOff: [Float] = []
+        let clock = all.map { $0.received - $0.time }.min() ?? 0
+        var now = all[0].time
+        while now < all[all.count - 1].time {
+            while next < all.count, all[next].received - clock <= now { f.tracker.add(all[next]); next += 1 }
+            while seen < all.count, all[seen].time < now + 0.3 { truth.add(all[seen]); seen += 1 }
+            if let g = f.step(to: now), now > all[0].time + 2, let r = truth.state(at: now) { shownOff.append(((g.x - r.x) * (g.x - r.x) + (g.y - r.y) * (g.y - r.y)).squareRoot()) }
+            now += 1.0 / 60
+        }
+        print(String(format: "drawn on time (messages up to %.2f s late): off by median %.2f, 90%% %.2f, 95%% %.2f, worst %.2f mm", (all.map { $0.received - $0.time }.max() ?? 0) - clock,
+                     pct(shownOff, 0.5), pct(shownOff, 0.9), pct(shownOff, 0.95), pct(shownOff, 1)))
+        print(String(format: "%d samples, %.0f%% on the path (%d in hops); off by median %.3f, 95%% %.3f mm", all.count,
+                     100 * Double(offsets.count) / Double(max(1, all.count)), hops, pct(offsets, 0.5), pct(offsets, 0.95)))
+        print(String(format: "sample gap median %.3f, longest %.3f s; motion between samples off by median %.2f, 95%% %.2f, worst %.2f mm",
+                     pct(gaps, 0.5), pct(gaps, 1), pct(errors, 0.5), pct(errors, 0.95), pct(errors, 1)))
     case "watch":
         while true {
             print(describe(try await client.snapshot(objects)))

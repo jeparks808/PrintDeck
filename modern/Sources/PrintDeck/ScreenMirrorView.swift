@@ -216,8 +216,10 @@ struct PictureInPicture<Main: View, Small: View>: View {
                         .allowsHitTesting(false)
                 }
                 .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("Swap")
+                .accessibilityAction { swap() }
                 .offset(drag)
                 // High priority, so the big view's own gestures underneath (zoom, look around, pause) never take it.
                 .highPriorityGesture(TapGesture().onEnded(swap))
