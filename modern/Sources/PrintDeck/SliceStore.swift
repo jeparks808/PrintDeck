@@ -74,7 +74,7 @@ final class SliceStore {
 
     // MARK: Model
 
-    /// STL / OBJ files in Documents/PrintDeck (Design's exports, files shared to PrintDeck), newest first.
+    /// STL / OBJ / 3MF files in Documents/PrintDeck (Design's exports, files shared to PrintDeck), newest first.
     var modelFiles: [URL] { DesignModel.modelFiles(in: DesignFiles.root) }
 
     func useBuiltin(_ name: String) {
@@ -87,12 +87,7 @@ final class SliceStore {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
             // Keep a copy beside the others, so it's still there next time.
-            var file = url
-            let dest = DesignFiles.root.appendingPathComponent(url.lastPathComponent)
-            if dest.standardizedFileURL != url.standardizedFileURL {
-                try? FileManager.default.removeItem(at: dest)
-                if (try? FileManager.default.copyItem(at: url, to: dest)) != nil { file = dest }
-            }
+            let file = (try? DesignFiles.keep(url)) ?? url
             set(try SliceModel.load(file), remember: "file:" + file.lastPathComponent)
         } catch {
             self.error = error.localizedDescription

@@ -770,7 +770,7 @@ private struct ModelPicker: View {
                     .onDelete { idx in for i in idx { s.delete(files[i]) }; files = s.modelFiles }
                     Button("From Files…", systemImage: "folder") { importing = true }
                 } header: { Text("On this iPhone") } footer: {
-                    Text("Designs sent from Design, and STL or OBJ files opened in PrintDeck. Swipe to delete.")
+                    Text("Designs sent from Design, and STL, OBJ or 3MF files opened in PrintDeck. Swipe to delete.")
                 }
                 Section("Handy models") {
                     ForEach(DesignModel.handyModels, id: \.url) { h in
@@ -788,7 +788,7 @@ private struct ModelPicker: View {
             .toolbar { Button("Cancel") { dismiss() } }
             .onAppear { files = s.modelFiles }
             .fileImporter(isPresented: $importing,
-                          allowedContentTypes: [UTType(filenameExtension: "stl") ?? .data, UTType(filenameExtension: "obj") ?? .data]) { r in
+                          allowedContentTypes: ModelFile.extensions.map { UTType(filenameExtension: $0) ?? .data }) { r in
                 if case .success(let u) = r { s.load(u); dismiss() }
             }
         }

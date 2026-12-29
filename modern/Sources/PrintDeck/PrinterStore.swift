@@ -84,19 +84,13 @@ final class PrinterStore {
     var pendingDesign: String?
 
     /// Opens a `printdeck://` link: connect?host=IP[&port=N], search, camera?on=0|1, page?name=camera|screen|move|files|history|mesh|temperatures|canvas|design|slice, slice,
-    /// design[?name=<design>], failurewatch[?…], file?path=<file>, toolpath?path=<file>[&live=1]; or an STL / OBJ file (to Design).
+    /// design[?name=<design>], failurewatch[?…], file?path=<file>, toolpath?path=<file>[&live=1]; or an STL / OBJ / 3MF file (to Design).
     func open(_ url: URL) {
-        if url.isFileURL {   // an STL or OBJ shared to PrintDeck ("Open in", the share sheet, Files)
-            guard ["stl", "obj"].contains(url.pathExtension.lowercased()) else { return }
-            // Keep a copy in Documents/PrintDeck: the one we were handed may be temporary.
+        if url.isFileURL {   // a model shared to PrintDeck ("Open in", the share sheet, Files)
+            guard ModelFile.isModel(url) else { return }
             let access = url.startAccessingSecurityScopedResource()
-            let dest = DesignFiles.root.appendingPathComponent(url.lastPathComponent)
-            if dest.standardizedFileURL != url.standardizedFileURL {
-                try? FileManager.default.removeItem(at: dest)
-                try? FileManager.default.copyItem(at: url, to: dest)
-            }
+            pendingModel = (try? DesignFiles.keep(url)) ?? url
             if access { url.stopAccessingSecurityScopedResource() }
-            pendingModel = FileManager.default.fileExists(atPath: dest.path) ? dest : url
             navPath = NavigationPath()
             navPath.append(Route.design)
             return

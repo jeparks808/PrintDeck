@@ -761,6 +761,21 @@ public enum DesignFiles {
         name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
     }
 
+    /// Copies a model into `folder`, unless it is there, and says where the copy is: the file we were handed may be
+    /// temporary. Another file with the same name stays, and this one gets a number ("clip 2.3mf").
+    public static func keep(_ url: URL, in folder: URL = root) throws -> URL {
+        let fm = FileManager.default
+        if url.standardizedFileURL.deletingLastPathComponent().path == folder.standardizedFileURL.path { return url }
+        let name = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        for n in 1...999 {
+            let file = (n == 1 ? name : "\(name) \(n)") + (ext.isEmpty ? "" : "." + ext)
+            let to = folder.appendingPathComponent(file)
+            if !fm.fileExists(atPath: to.path) { try fm.copyItem(at: url, to: to); return to }
+            if fm.contentsEqual(atPath: to.path, andPath: url.path) { return to }
+        }
+        throw DesignError("There are too many models named \(name).")
+    }
+
     nonisolated(unsafe) static var meshMemory: [String: MeshData] = [:]
     static let meshLock = NSLock()
 
@@ -875,7 +890,7 @@ extension DesignShape {
         return s
     }
 
-    /// Reads an STL (binary or ASCII) or OBJ file into a mesh shape.
+    /// Reads an STL (binary or ASCII), OBJ or 3MF file into a mesh shape.
     public static func fromModelFile(_ url: URL, x: Float, y: Float) throws -> DesignShape {
         let tris = try ModelFile.read(url)
         guard tris.count / 9 <= 400_000 else { throw DesignError("The model has \(tris.count / 9) triangles; the Design page takes up to 400,000.") }
@@ -986,15 +1001,24 @@ public struct Design: Sendable {
     }
 }
 
-// MARK: - STL and OBJ
+// MARK: - STL, OBJ and 3MF
 
 public enum ModelFile {
-    /// Triangles (9 floats each, mm) from an STL (binary or ASCII) or OBJ file.
+    /// The kinds of model that can be opened, by their file name extensions.
+    public static let extensions = ["stl", "obj", "3mf"]
+    public static func isModel(_ url: URL) -> Bool { extensions.contains(url.pathExtension.lowercased()) }
+
+    /// Triangles (9 floats each, mm) from an STL (binary or ASCII), OBJ or 3MF file.
     public static func read(_ url: URL) throws -> [Float] {
         let data = try Data(contentsOf: url, options: .alwaysMapped)
+        // Going by what it is: a download can have lost its name.
+        if is3MF(data) || url.pathExtension.lowercased() == "3mf" { return try ThreeMF.read(data) }
         if url.pathExtension.lowercased() == "obj" { return try readOBJ(data) }
         return try readSTL(data)
     }
+
+    /// Whether it is a zip, which of the models only 3MF is.
+    public static func is3MF(_ d: Data) -> Bool { ZipArchive.isZip(d) }
 
     public static func readSTL(_ d: Data) throws -> [Float] {
         if d.count >= 84 {

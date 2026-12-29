@@ -20,7 +20,7 @@
 			</array>
 		</dict>
 	</array>
-	<!-- STL and OBJ models open in PrintDeck (Design page); Documents/PrintDeck shows in the Files app. -->
+	<!-- STL, OBJ and 3MF models open in PrintDeck (Design page); Documents/PrintDeck shows in the Files app. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -34,8 +34,36 @@
 			<array>
 				<string>public.standard-tesselated-geometry-format</string>
 				<string>public.geometry-definition-format</string>
+				<string>org.3mf.3mf</string>
 				<string>public.data</string>
 			</array>
+		</dict>
+	</array>
+	<!-- iOS doesn't know 3MF by itself. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.3mf.3mf</string>
+			<key>UTTypeDescription</key>
+			<string>3MF model</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.3d-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>3mf</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>model/3mf</string>
+					<string>application/vnd.ms-package.3dmanufacturing-3dmodel+xml</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 	<!-- Failure detection keeps running in the background while it watches a print (FailureWatch.swift). -->
